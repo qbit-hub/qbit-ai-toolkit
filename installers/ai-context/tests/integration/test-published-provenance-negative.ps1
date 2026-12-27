@@ -2,14 +2,20 @@
 param([string]$FixtureRoot=(Join-Path ([IO.Path]::GetTempPath()) 'qbit-published-provenance'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+function Get-TestFileHash {
+  param([Parameter(Mandatory=$true)][string]$LiteralPath,[ValidateSet('SHA256')][string]$Algorithm='SHA256')
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return [pscustomobject]@{Hash=([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($LiteralPath)))).Replace('-','').ToUpperInvariant()} }
+  finally { $sha.Dispose() }
+}
 $installerRoot=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $toolkitRoot=(Resolve-Path (Join-Path $installerRoot '../..')).Path
-$hostExe=(Get-Command powershell.exe -ErrorAction Stop).Source
+$hostExe=(Get-Process -Id $PID -ErrorAction Stop).Path
 $runRoot=Join-Path ([IO.Path]::GetFullPath($FixtureRoot)) ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $runRoot|Out-Null
 $started=[DateTimeOffset]::UtcNow
 $sourceRelativePaths=@('templates/common/member/context.ps1','templates/common/member/context-sync-gate.ps1','templates/common/central/tooling/context-lifecycle.ps1','templates/common/central/tooling/context-continuity.ps1','tests/integration/test-published-provenance-negative.ps1')
-$sourceHashesAtStart=@($sourceRelativePaths|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath (Join-Path $installerRoot $_) -Algorithm SHA256).Hash}})
+$sourceHashesAtStart=@($sourceRelativePaths|ForEach-Object{[ordered]@{path=$_;sha256=(Get-TestFileHash -LiteralPath (Join-Path $installerRoot $_) -Algorithm SHA256).Hash}})
 $passed=0;$failed=0
 $results=New-Object 'Collections.Generic.List[object]'
 function WriteUtf8([string]$Path,[string]$Value){
@@ -94,7 +100,7 @@ function TreeReceipt([string]$Root,[string[]]$Additional=@()){
   $receipt=[ordered]@{}
   foreach($relative in $paths){
     $absolute=Join-Path $Root $relative
-    $receipt[$relative]=if(Test-Path -LiteralPath $absolute -PathType Leaf){(Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash}else{'ABSENT'}
+    $receipt[$relative]=if(Test-Path -LiteralPath $absolute -PathType Leaf){(Get-TestFileHash -LiteralPath $absolute -Algorithm SHA256).Hash}else{'ABSENT'}
   }
   return ($receipt|ConvertTo-Json -Compress)
 }
@@ -184,7 +190,12 @@ try{
     Payload 'sibling-ledger-append' (Join-Path $sibling '.ai-bridge/context-checkpoint.json')
     $r=Run $siblingGate @('-MemberPath',$sibling,'-Mode','Checkpoint','-TimeoutSeconds','60');Assert ($r.Code -eq 0) $r.Text
     Assert ((FixtureGit $bare @('rev-parse',('refs/heads/main:'+$manifestRelative))) -ceq $beforeManifest) 'Sibling changed the owning authoritative Manifest'
-    $ledger=FixtureGit $bare @('show',('refs/heads/main:'+$ledgerRelative))|ConvertFrom-Json
+    $ledgerText=FixtureGit $bare @('show',('refs/heads/main:'+$ledgerRelative))
+    $ledgerText=$ledgerText.TrimStart([char]0xFEFF)
+    $jsonStart=$ledgerText.IndexOf('{')
+    if($jsonStart -lt 0){throw 'Published validation ledger is not JSON.'}
+    if($jsonStart -gt 0){$ledgerText=$ledgerText.Substring($jsonStart)}
+    $ledger=ConvertFrom-Json -InputObject $ledgerText
     Assert (@($ledger.entries).Count -eq 2 -and [string]$ledger.entries[1].validFor.memberWorktree -ceq $sibling) 'Actual sibling validation was not appended to the shared ledger'
     $r=Gate 'Start';Assert ($r.Code -eq 0) $r.Text
     $r=Gate 'Verify';Assert ($r.Code -eq 0) $r.Text
@@ -209,7 +220,8 @@ try{
   }
   Case 'duplicate appended validation identity fails closed' {
     Tamper 'duplicate validation identity' {
-      $ledger=Get-Content -LiteralPath (Join-Path $central $ledgerRelative) -Raw -Encoding UTF8|ConvertFrom-Json
+      $ledgerRaw=Get-Content -LiteralPath (Join-Path $central $ledgerRelative) -Raw -Encoding UTF8
+      if((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')){$ledger=$ledgerRaw|ConvertFrom-Json -DateKind String}else{$ledger=$ledgerRaw|ConvertFrom-Json}
       $ledger.entries=@($ledger.entries)+@($ledger.entries[0])
       WriteUtf8 (Join-Path $central $ledgerRelative) ($ledger|ConvertTo-Json -Depth 30)
     } 'validation ledger entry identities missing or duplicated'
@@ -275,14 +287,14 @@ try{
   Write-Output ('FAIL '+$_.Exception.Message)
 }finally{
   $hashes=@();foreach($relative in $sourceRelativePaths){
-    $hashes += [ordered]@{path=$relative;sha256=(Get-FileHash -LiteralPath (Join-Path $installerRoot $relative) -Algorithm SHA256).Hash}
+    $hashes += [ordered]@{path=$relative;sha256=(Get-TestFileHash -LiteralPath (Join-Path $installerRoot $relative) -Algorithm SHA256).Hash}
   }
   $sourceStable=(($sourceHashesAtStart|ConvertTo-Json -Depth 5 -Compress) -ceq ($hashes|ConvertTo-Json -Depth 5 -Compress))
   if(-not $sourceStable){$failed=1;$exitCode=1;$results.Add([pscustomobject]@{name='source stability';result='FAIL';detail='Installer or regression source changed during execution; this run is not final acceptance.'})}
   $installedHashes=@()
   foreach($mapping in @(@('templates/common/member/context-sync-gate.ps1','member/.ai/context/context-sync-gate.ps1'),@('templates/common/central/tooling/context-lifecycle.ps1','central/tooling/context-lifecycle.ps1'),@('templates/common/central/tooling/context-continuity.ps1','central/tooling/context-continuity.ps1'))){
     $installedPath=Join-Path $runRoot $mapping[1]
-    if(Test-Path -LiteralPath $installedPath -PathType Leaf){$installedHashes += [ordered]@{path=$installedPath;sourcePath=$mapping[0];sha256=(Get-FileHash -LiteralPath $installedPath -Algorithm SHA256).Hash}}
+    if(Test-Path -LiteralPath $installedPath -PathType Leaf){$installedHashes += [ordered]@{path=$installedPath;sourcePath=$mapping[0];sha256=(Get-TestFileHash -LiteralPath $installedPath -Algorithm SHA256).Hash}}
   }
   $summary=[ordered]@{suite='published-provenance-negative';startUtc=$started.ToString('o');endUtc=[DateTimeOffset]::UtcNow.ToString('o');host=$hostExe;powershell=$PSVersionTable.PSVersion.ToString();gitVersion=(& git.exe --version);sourceRepository=$toolkitRoot;sourceHead=(FixtureGit $toolkitRoot @('rev-parse','HEAD'));sourceBranch=(FixtureGit $toolkitRoot @('branch','--show-current'));sourceHashesAtStart=$sourceHashesAtStart;sourceHashes=$hashes;sourceStable=$sourceStable;installedSourceHashes=$installedHashes;passed=$passed;failed=$failed;executed=($passed+$failed);skipped=0;exitCode=$exitCode;fixtureRoot=$runRoot;results=@($results.ToArray())}
   WriteUtf8 (Join-Path $runRoot 'results.json') ($summary|ConvertTo-Json -Depth 12)

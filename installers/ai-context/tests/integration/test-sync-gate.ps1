@@ -2,12 +2,18 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $gate=Join-Path $PSScriptRoot '../../scripts/Invoke-ContextSyncGate.ps1'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('qbit-gate-'+[guid]::NewGuid().ToString('N'))
+$powerShellHost=(Get-Process -Id $PID -ErrorAction Stop).Path
 $passed=0
+function Sha256File([string]$Path) {
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path)))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+}
 function Run-Gate([string]$mode,[int]$timeout=30) {
   $previous=$ErrorActionPreference
   $ErrorActionPreference='Continue'
   try {
-    $output=@(& powershell -NoProfile -ExecutionPolicy Bypass -File $gate -MemberPath $member -Mode $mode -TimeoutSeconds $timeout 2>&1)
+    $output=@(& $powerShellHost -NoProfile -ExecutionPolicy Bypass -File $gate -MemberPath $member -Mode $mode -TimeoutSeconds $timeout 2>&1)
     $code=$LASTEXITCODE
     return [pscustomobject]@{ Code=$code; Output=($output -join [Environment]::NewLine) }
   } finally { $ErrorActionPreference=$previous }
@@ -43,15 +49,47 @@ try{
   &git -C $cache config user.email 'fixture@example.invalid'
   &git -C $cache config user.name 'Fixture'
   &git -C $cache config core.autocrlf false
-  $conf=@{schemaVersion=1;project='qbit';repository='qbit-test-gate';context=@{remote=$bare;branch='main';cachePath='.ai/context/cache/project-context'}}
+  $conf=@{schemaVersion=1;project='qbit';repository='qbit-test-gate';context=@{remote=$bare;branch='main';cachePath='.ai/context/cache/project-context'};behavior=@{pushContext=$true}}
   [IO.File]::WriteAllText((Join-Path $ctx 'config.json'),($conf|ConvertTo-Json -Depth 6))
+  $tooling=Join-Path $cache 'tooling'
+  New-Item -ItemType Directory -Force $tooling|Out-Null
+  $engine=@'
+param([string]$Action,[string]$RepositoryRoot,[string]$ConfigPath)
+[IO.File]::WriteAllText((Join-Path $RepositoryRoot '.ai-bridge/central-engine-invoked'),($Action+'|'+$RepositoryRoot+'|'+$ConfigPath))
+exit 0
+'@
+  [IO.File]::WriteAllText((Join-Path $tooling 'context-lifecycle.ps1'),$engine)
+  [IO.File]::WriteAllText((Join-Path $tooling 'context-continuity.ps1'),'# fixture continuity')
+  &git -C $cache add tooling/context-lifecycle.ps1 tooling/context-continuity.ps1
+  &git -C $cache commit -q -m 'fixture recovery engine'
+  &git -C $cache push -q origin main
   $launcher=@'
 param([string]$Action='start')
 $ErrorActionPreference='Stop'
+function Sha256File([string]$Path) {
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path)))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+}
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $cfg=Get-Content (Join-Path $root '.ai/context/config.json') -Raw|ConvertFrom-Json
 $cache=Join-Path $root $cfg.context.cachePath
-if(Test-Path -LiteralPath (Join-Path $root '.ai-bridge/hang.flag')){Start-Sleep -Seconds 30}
+if($Action -eq 'start'){
+  [IO.File]::WriteAllText((Join-Path $root '.ai-bridge/legacy-start-invoked'),'legacy')
+  &git -C $cache fetch -q origin main
+  if($LASTEXITCODE -ne 0){exit 1}
+  &git -C $cache merge -q --ff-only origin/main
+  if($LASTEXITCODE -ne 0){exit 1}
+}
+if(Test-Path -LiteralPath (Join-Path $root '.ai-bridge/hang.flag')){
+  $childStart=New-Object Diagnostics.ProcessStartInfo
+  $childStart.FileName=(Get-Process -Id $PID -ErrorAction Stop).Path
+  $childStart.Arguments='-NoProfile -Command "Start-Sleep -Seconds 30"'
+  $childStart.UseShellExecute=$false
+  $child=[Diagnostics.Process]::Start($childStart)
+  [IO.File]::WriteAllText((Join-Path $root '.ai-bridge/hang-child.pid'),[string]$child.Id)
+  Start-Sleep -Seconds 30
+}
 function SourceFingerprint {
   $sha=[System.Security.Cryptography.SHA256]::Create()
   $stream=[System.IO.File]::OpenRead((Join-Path $root 'INIT.txt'))
@@ -59,6 +97,8 @@ function SourceFingerprint {
   finally{$stream.Dispose();$sha.Dispose()}
 }
 if($Action -eq 'checkpoint'){
+  [IO.File]::WriteAllText((Join-Path $root '.ai-bridge/legacy-checkpoint-invoked'),'legacy')
+  if(Test-Path -LiteralPath (Join-Path $root '.ai-bridge/context-checkpoint-pending.json')){throw 'legacy launcher refuses pending journal checkpoint recovery'}
   $cp=Get-Content (Join-Path $root '.ai-bridge/context-checkpoint.json') -Raw|ConvertFrom-Json
   if(Test-Path -LiteralPath (Join-Path $root '.ai-bridge/other-only.flag')) {
     $other=Join-Path $cache 'state/other.md'
@@ -81,7 +121,7 @@ if($Action -eq 'checkpoint'){
     $ledgerPath='validation/repositories/qbit-test-gate.json'
     $ledgerFile=Join-Path $cache $ledgerPath
     New-Item -ItemType Directory -Force (Split-Path $ledgerFile -Parent)|Out-Null
-    [IO.File]::WriteAllText($ledgerFile,(@{schemaVersion=2;repository='qbit-test-gate';entries=@()}|ConvertTo-Json -Depth 8))
+    [IO.File]::WriteAllText($ledgerFile,(@{schemaVersion=2;repository='qbit-test-gate';entries=@(@{id='seed-ledger-entry'})}|ConvertTo-Json -Depth 8))
     $continuity=@{schemaVersion=2;mode=$cp.continuity.mode;workstreamId=$null;workstreamStatus=$null;currentItemId=$null;workstreamPath=$null;validationLedgerPath=$ledgerPath}
     if($cp.continuity.mode -eq 'tracked') {
       $ws=$cp.continuity.workstream
@@ -93,13 +133,13 @@ if($Action -eq 'checkpoint'){
       New-Item -ItemType Directory -Force (Split-Path $file -Parent)|Out-Null
       $cursorNext=$cp.nextAction
       if(Test-Path (Join-Path $root '.ai-bridge/wrong-workstream.flag')){$cursorNext='WRONG NEXT ACTION'}
-      $data=@{id=$ws.id;status=$ws.status;lastCheckpoint=@{session=$session};cursor=@{currentItemId=$ws.cursor.currentItemId;nextAction=$cursorNext}}
+      $data=@{id=$ws.id;status=$ws.status;lastCheckpoint=@{repository='qbit-test-gate';session=$session};cursor=@{currentItemId=$ws.cursor.currentItemId;nextAction=$cursorNext}}
       [IO.File]::WriteAllText($file,($data|ConvertTo-Json -Depth 8))
     }
     $scope=$cp.scope
     if(Test-Path (Join-Path $root '.ai-bridge/wrong-manifest.flag')){$scope='WRONG-SCOPE'}
-    $manifest=@{schemaVersion=1;generatedAt=[DateTime]::UtcNow.ToString('o');project='qbit';repository='qbit-test-gate';branch='main';dirty=$false;memberWorktree=$root;checkpointId=[Guid]::NewGuid().ToString('N');checkpointPayloadSha256=(Get-FileHash -LiteralPath (Join-Path $root '.ai-bridge/context-checkpoint.json') -Algorithm SHA256).Hash;worktreeFingerprint=$capturedFingerprint;commit=$head;scope=$scope;status=$cp.status;session=$session;continuity=$continuity}
-    [IO.File]::WriteAllText($manifestFile,($manifest|ConvertTo-Json -Depth 8))
+    $manifest=@{schemaVersion=1;generatedAt=[DateTime]::UtcNow.ToString('o');project='qbit';repository='qbit-test-gate';branch='main';dirty=$false;memberWorktree=$root;checkpointId=[Guid]::NewGuid().ToString('N');checkpointPayloadSha256=(Sha256File (Join-Path $root '.ai-bridge/context-checkpoint.json'));worktreeFingerprint=$capturedFingerprint;commit=$head;scope=$scope;status=$cp.status;session=$session;continuity=$continuity}
+    [IO.File]::WriteAllText($manifestFile,($manifest|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($true))
     if(-not $reuse){[IO.File]::WriteAllText((Join-Path $cache $session),('Checkpoint ID: '+$manifest.checkpointId+"`nCheckpoint payload SHA256: "+$manifest.checkpointPayloadSha256))}
     &git -C $cache add state/repositories/qbit-test-gate.md manifests/repositories/qbit-test-gate.json $session $ledgerPath
     if($continuity.workstreamPath){&git -C $cache add $continuity.workstreamPath}
@@ -126,10 +166,89 @@ $obj=@{schemaVersion=1;generatedAt=([DateTime]::UtcNow.ToString('o'));project='q
   Assert ($verified.Code -eq 3) 'Verify requires a published checkpoint, even when remote matches'
   $payload=@{schemaVersion=2;repository='qbit-test-gate';scope='sync-gate-fixture';status='COMPLETED';nextAction='Review next validated item';continuity=@{mode='snapshot';workstream=$null}}
   [IO.File]::WriteAllText((Join-Path $bridge 'context-checkpoint.json'),($payload|ConvertTo-Json -Depth 5))
+  $conf.behavior.pushContext=$false
+  [IO.File]::WriteAllText((Join-Path $ctx 'config.json'),($conf|ConvertTo-Json -Depth 6))
+  $beforeLocalOnly=(&git -C $cache rev-parse HEAD).Trim()
+  $localOnly=Run-Gate 'Checkpoint'
+  Assert ($localOnly.Code -eq 3 -and $localOnly.Output -match 'pushContext=true' -and
+    (Test-Path -LiteralPath (Join-Path $bridge 'context-checkpoint.json')) -and
+    -not (Test-Path -LiteralPath (Join-Path $bridge 'context-checkpoint-pending.json')) -and
+    ((&git -C $cache rev-parse HEAD).Trim() -eq $beforeLocalOnly)) 'local-only configuration is rejected before cache mutation and preserves payload'
+  $conf.behavior.pushContext='false'
+  [IO.File]::WriteAllText((Join-Path $ctx 'config.json'),($conf|ConvertTo-Json -Depth 6))
+  $typedFalse=Run-Gate 'Checkpoint'
+  Assert ($typedFalse.Code -eq 3 -and $typedFalse.Output -match 'boolean behavior.pushContext=true' -and
+    (Test-Path -LiteralPath (Join-Path $bridge 'context-checkpoint.json')) -and
+    ((&git -C $cache rev-parse HEAD).Trim() -eq $beforeLocalOnly)) 'string false is not accepted as a boolean publication policy'
+  $conf.behavior.pushContext=$true
+  [IO.File]::WriteAllText((Join-Path $ctx 'config.json'),($conf|ConvertTo-Json -Depth 6))
+  $offlineMarker=Join-Path $bridge 'context-offline.json'
+  [IO.File]::WriteAllText($offlineMarker,'offline fixture')
+  $offline=Run-Gate 'Checkpoint'
+  Assert ($offline.Code -eq 3 -and $offline.Output -match 'offline context marker' -and
+    (Test-Path -LiteralPath (Join-Path $bridge 'context-checkpoint.json')) -and
+    ((&git -C $cache rev-parse HEAD).Trim() -eq $beforeLocalOnly)) 'offline marker blocks strict publication before cache mutation'
+  Remove-Item -LiteralPath $offlineMarker -Force
   $published=Run-Gate 'Checkpoint'
   Assert ($published.Code -eq 0) ('Checkpoint publishes and verifies: '+$published.Output)
+  Remove-Item -LiteralPath (Join-Path $bridge 'legacy-checkpoint-invoked') -Force -ErrorAction SilentlyContinue
   $verified=Run-Gate 'Verify'
   Assert ($verified.Code -eq 0) ('Verify validates current published source: '+$verified.Output)
+  $ledgerFile=Join-Path $cache 'validation/repositories/qbit-test-gate.json'
+  $ledger=Get-Content -LiteralPath $ledgerFile -Raw|ConvertFrom-Json
+  $ledger.entries=@()
+  [IO.File]::WriteAllText($ledgerFile,($ledger|ConvertTo-Json -Depth 8))
+  &git -C $cache add validation/repositories/qbit-test-gate.json
+  &git -C $cache commit -q -m 'fixture ledger removal'
+  &git -C $cache push -q origin main
+  Assert ((Run-Gate 'Start').Code -eq 0) 'runtime refresh after ledger mutation'
+  $removedLedger=Run-Gate 'Verify'
+  Assert ($removedLedger.Code -eq 3 -and $removedLedger.Output -match 'lost previously published entries') 'Verify rejects removal of a published validation-ledger prefix'
+  $ledger.entries=@(@{id='seed-ledger-entry'},@{id='sibling-ledger-entry'})
+  [IO.File]::WriteAllText($ledgerFile,($ledger|ConvertTo-Json -Depth 8))
+  &git -C $cache add validation/repositories/qbit-test-gate.json
+  &git -C $cache commit -q -m 'fixture ledger append'
+  &git -C $cache push -q origin main
+  Assert ((Run-Gate 'Start').Code -eq 0) 'runtime refresh after ledger append'
+  $appendedLedger=Run-Gate 'Verify'
+  Assert ($appendedLedger.Code -eq 0) ('Verify permits append-only sibling validation evidence: '+$appendedLedger.Output)
+  &git -C $member branch same-commit
+  &git -C $member checkout -q same-commit
+  $branchMismatch=Run-Gate 'Verify'
+  Assert ($branchMismatch.Code -eq 3) 'Verify rejects branch changes even when HEAD and source fingerprint are unchanged'
+  &git -C $member checkout -q main
+  $payloadPath=Join-Path $bridge 'context-checkpoint.json'
+  $payloadHash=(Sha256File $payloadPath)
+  $baseCommit=(&git -C $cache rev-parse HEAD).Trim()
+  $sourceCommit=(&git -C $member rev-parse HEAD).Trim()
+  $pending=@{schemaVersion=1;id='fixture-pending';phase='prepared';repository='qbit-test-gate';memberRoot=$member;contextRemote=$bare;contextBranch='main';payloadSha256=$payloadHash;baseCommit=$baseCommit;sourceCommit=$sourceCommit;sourceBranch='main';sourceFingerprint=(Sha256File (Join-Path $member 'INIT.txt'));session='sessions/2026/10/pending.md';files=@()}
+  [IO.File]::WriteAllText((Join-Path $bridge 'context-checkpoint-pending.json'),($pending|ConvertTo-Json -Depth 8))
+  [IO.File]::WriteAllText((Join-Path $cache 'pending-untracked.flag'),'dirty')
+  $retry=Run-Gate 'Checkpoint'
+  $engineInvocation=Get-Content (Join-Path $bridge 'central-engine-invoked') -Raw
+  $legacyWasCalled=Test-Path -LiteralPath (Join-Path $bridge 'legacy-checkpoint-invoked')
+  Assert ($retry.Code -eq 3 -and $engineInvocation.StartsWith('checkpoint|') -and -not $legacyWasCalled) 'pending journal retry bypasses legacy launcher and dispatches verified central engine'
+  Remove-Item -LiteralPath (Join-Path $bridge 'context-checkpoint-pending.json') -Force
+  Remove-Item -LiteralPath (Join-Path $cache 'pending-untracked.flag') -Force
+  Remove-Item -LiteralPath (Join-Path $bridge 'central-engine-invoked') -Force
+  $pending.baseCommit=(&git -C $cache rev-parse HEAD).Trim()
+  [IO.File]::WriteAllText((Join-Path $bridge 'context-checkpoint-pending.json'),($pending|ConvertTo-Json -Depth 8))
+  Add-Content -LiteralPath (Join-Path $tooling 'context-lifecycle.ps1') '# tampered'
+  $tampered=Run-Gate 'Checkpoint'
+  $engineWasCalled=Test-Path -LiteralPath (Join-Path $bridge 'central-engine-invoked')
+  $legacyWasCalled=Test-Path -LiteralPath (Join-Path $bridge 'legacy-checkpoint-invoked')
+  Assert ($tampered.Code -eq 3 -and -not $engineWasCalled -and -not $legacyWasCalled) 'recovery refuses modified central tooling before execution'
+  &git -C $cache checkout -- tooling/context-lifecycle.ps1
+  Remove-Item -LiteralPath (Join-Path $bridge 'context-checkpoint-pending.json') -Force
+  $tree=(&git -C $cache rev-parse 'HEAD^{tree}').Trim()
+  $orphanBase=(&git -C $cache -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree $tree -m 'unrelated journal base').Trim()
+  $pending.baseCommit=$orphanBase
+  [IO.File]::WriteAllText((Join-Path $bridge 'context-checkpoint-pending.json'),($pending|ConvertTo-Json -Depth 8))
+  $orphanRetry=Run-Gate 'Checkpoint'
+  $orphanEngineCalled=Test-Path -LiteralPath (Join-Path $bridge 'central-engine-invoked')
+  $orphanLegacyCalled=Test-Path -LiteralPath (Join-Path $bridge 'legacy-checkpoint-invoked')
+  Assert ($orphanRetry.Code -eq 3 -and -not $orphanEngineCalled -and -not $orphanLegacyCalled) 'recovery rejects an unrelated commit object as the journal base before execution'
+  Remove-Item -LiteralPath (Join-Path $bridge 'context-checkpoint-pending.json') -Force
   [IO.File]::WriteAllText((Join-Path $member 'INIT.txt'),'changed without new source commit')
   $mutated=Run-Gate 'Verify'
   Assert ($mutated.Code -eq 3) 'Verify rejects content changes with unchanged source HEAD'
@@ -146,7 +265,9 @@ $obj=@{schemaVersion=1;generatedAt=([DateTime]::UtcNow.ToString('o'));project='q
   [IO.File]::WriteAllText($rtPath,$originalRuntime)
   [IO.File]::WriteAllText((Join-Path $bridge 'hang.flag'),'test timeout')
   $clock=[Diagnostics.Stopwatch]::StartNew();$hung=Run-Gate 'Verify' 2;$clock.Stop()
-  Assert ($hung.Code -eq 3 -and $clock.Elapsed.TotalSeconds -lt 12) 'bounded verification kills stalled launcher tree'
+  $childPid=[int](Get-Content -LiteralPath (Join-Path $member '.ai-bridge/hang-child.pid') -Raw)
+  $childProcess=Get-Process -Id $childPid -ErrorAction SilentlyContinue
+  Assert ($hung.Code -eq 3 -and $clock.Elapsed.TotalSeconds -lt 12 -and $null -eq $childProcess) 'bounded verification kills stalled launcher tree'
   Remove-Item -LiteralPath (Join-Path $bridge 'hang.flag')
   $configPath=Join-Path $ctx 'config.json';$configText=[IO.File]::ReadAllText($configPath)
   [IO.File]::WriteAllText($configPath,'{INVALID_PRIVATE_SENTINEL')
@@ -157,6 +278,35 @@ $obj=@{schemaVersion=1;generatedAt=([DateTime]::UtcNow.ToString('o'));project='q
   [IO.File]::WriteAllText($configPath,($relativeConfig|ConvertTo-Json -Depth 6))
   Assert ((Run-Gate 'Verify').Code -eq 0) 'relative configured remote resolves against member Worktree'
   [IO.File]::WriteAllText($configPath,$configText)
+  $cacheBackup=$cache+'.original'
+  Move-Item -LiteralPath $cache -Destination $cacheBackup
+  try {
+    New-Item -ItemType Junction -Path $cache -Target $cacheBackup|Out-Null
+    $cacheJunction=Run-Gate 'Status'
+    Assert ($cacheJunction.Code -eq 3 -and $cacheJunction.Output -match 'reparse point') 'context cache junction is rejected before Git evidence is trusted'
+    Remove-Item -LiteralPath (Join-Path $bridge 'legacy-start-invoked') -Force -ErrorAction SilentlyContinue
+    $cacheStartJunction=Run-Gate 'Start'
+    Assert ($cacheStartJunction.Code -eq 3 -and $cacheStartJunction.Output -match 'reparse point' -and
+      -not (Test-Path -LiteralPath (Join-Path $bridge 'legacy-start-invoked'))) 'Start rejects a cache junction before invoking the legacy launcher'
+  } finally {
+    if(Test-Path -LiteralPath $cache){&cmd.exe /c ('rmdir "'+$cache+'"') | Out-Null}
+    if(Test-Path -LiteralPath $cacheBackup){Move-Item -LiteralPath $cacheBackup -Destination $cache}
+  }
+  $gitMetadata=Join-Path $cache '.git'
+  $gitMetadataBackup=$gitMetadata+'.original'
+  Move-Item -LiteralPath $gitMetadata -Destination $gitMetadataBackup
+  try {
+    New-Item -ItemType Junction -Path $gitMetadata -Target $gitMetadataBackup|Out-Null
+    $gitJunction=Run-Gate 'Status'
+    Assert ($gitJunction.Code -eq 3 -and $gitJunction.Output -match 'reparse point') 'context Git metadata junction is rejected before Git execution'
+    Remove-Item -LiteralPath (Join-Path $bridge 'legacy-start-invoked') -Force -ErrorAction SilentlyContinue
+    $gitStartJunction=Run-Gate 'Start'
+    Assert ($gitStartJunction.Code -eq 3 -and $gitStartJunction.Output -match 'reparse point' -and
+      -not (Test-Path -LiteralPath (Join-Path $bridge 'legacy-start-invoked'))) 'Start rejects a Git metadata junction before invoking the legacy launcher'
+  } finally {
+    if(Test-Path -LiteralPath $gitMetadata){&cmd.exe /c ('rmdir "'+$gitMetadata+'"') | Out-Null}
+    if(Test-Path -LiteralPath $gitMetadataBackup){Move-Item -LiteralPath $gitMetadataBackup -Destination $gitMetadata}
+  }
   $recordPath=Join-Path $cache 'state/repositories/qbit-test-gate.md'
   [IO.File]::AppendAllText($recordPath,'; unverified later state change')
   &git -C $cache add state/repositories/qbit-test-gate.md
@@ -208,6 +358,20 @@ $obj=@{schemaVersion=1;generatedAt=([DateTime]::UtcNow.ToString('o'));project='q
   &git -C $seed push -q origin main
   $drift=Run-Gate 'Verify'
   Assert ($drift.Code -eq 3) 'remote divergence detected'
+  Remove-Item -LiteralPath (Join-Path $bridge 'legacy-start-invoked') -Force -ErrorAction SilentlyContinue
+  $bridgeBackup=$bridge+'.original'
+  Move-Item -LiteralPath $bridge -Destination $bridgeBackup
+  try {
+    New-Item -ItemType Junction -Path $bridge -Target $bridgeBackup|Out-Null
+    $junctionStatus=Run-Gate 'Status'
+    Assert ($junctionStatus.Code -eq 3 -and $junctionStatus.Output -match 'reparse point') 'runtime bridge junction is rejected before evidence is trusted'
+    $junctionStart=Run-Gate 'Start'
+    Assert ($junctionStart.Code -eq 3 -and $junctionStart.Output -match 'reparse point' -and
+      -not (Test-Path -LiteralPath (Join-Path $bridge 'legacy-start-invoked'))) 'Start rejects a bridge junction before invoking the legacy launcher'
+  } finally {
+    if(Test-Path -LiteralPath $bridge){&cmd.exe /c ('rmdir "'+$bridge+'"') | Out-Null}
+    if(Test-Path -LiteralPath $bridgeBackup){Move-Item -LiteralPath $bridgeBackup -Destination $bridge}
+  }
   Write-Host "PASS $passed/$passed Context sync gate integration tests; failed=0 skipped=0"
 } finally {
   if($env:QBIT_TEST_KEEP -eq '1'){Write-Host "Fixture retained: $root"}

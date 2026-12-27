@@ -163,6 +163,11 @@ function Get-ContinuityFingerprint {
     }
 }
 
+function ConvertFrom-ContinuityGitJson {
+    param([string]$Text)
+    return ($Text.TrimStart([char]0xFEFF) | ConvertFrom-Json)
+}
+
 function Read-ContinuityJson {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
@@ -246,7 +251,7 @@ function Get-ContinuityTransferSource {
         if (-not (Test-Path -LiteralPath $currentPath -PathType Leaf)) { throw 'Offline transfer source receipt is missing.' }
     }
     $manifestText = Invoke-ContinuityGitText -Root $ContextRoot -Arguments ("show ${anchor}:"+$paths.Manifest)
-    $manifest = $manifestText | ConvertFrom-Json
+    $manifest = ConvertFrom-ContinuityGitJson $manifestText
     if ([string]$manifest.repository -cne $Repository -or [string]$manifest.worktreeId -cne $paths.WorktreeId -or
         (Get-ContinuityNormalizedMemberRoot -MemberRoot ([string]$manifest.memberWorktree)) -cne (Get-ContinuityNormalizedMemberRoot -MemberRoot ([string]$source.memberWorktree)) -or
         [string]$manifest.receiptPaths.manifest -cne $paths.Manifest -or [string]$manifest.receiptPaths.state -cne $paths.State -or [string]$manifest.receiptPaths.handoff -cne $paths.Handoff -or
