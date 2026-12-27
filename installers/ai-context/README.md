@@ -7,6 +7,10 @@
 
 The installer never runs application dependency installation and never performs `git add`, `git commit`, `git reset`, `git clean`, or `git stash` in the target repository. The lifecycle checkpoint engine performs scoped Git add/commit/push only inside the dedicated central context cache when a validated checkpoint explicitly requests that workflow.
 
+## Windows Stable 1.2.9
+
+Windows PowerShell 5.1 and PowerShell 7.7.1 are the certified hosts for the Windows-first 1.2.9 release. Existing Linux and macOS installer, lifecycle and regression support is preserved. Native Strict POSIX certification is deferred.
+
 ## Platform requirements
 
 - Windows: PowerShell 5.1+ and Git.
@@ -92,7 +96,7 @@ Legacy migration is explicit and fail-closed. It accepts only the recognized pre
 
 State is written last to `.qbit/toolkit/installed/ai-context.json`. Mutations snapshot touched files and restore byte-exact content if a write fails. Managed paths reject path traversal and symlink/reparse-point escapes.
 
-## Strict Windows synchronization gate (prepared 1.2.9)
+## Strict Windows synchronization gate
 
 After a reviewed member installation/update, the Windows gate is installed at `.ai/context/context-sync-gate.ps1` and referenced by the managed agent instructions:
 

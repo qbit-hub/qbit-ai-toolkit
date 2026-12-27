@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.2.9 (prepared, not published)
+## 1.2.9 Windows Stable
+
+- Certify the Windows-first release on Windows PowerShell 5.1 and PowerShell 7.7.1. Preserve existing Linux and macOS support and defer native Strict POSIX certification.
+- Preserve historical JSON bytes while decoding BOM-prefixed published manifests, validation ledgers and Workstreams.
+- Run the strict sync gate under the invoking Windows host, contain its lifecycle process tree, and bind checkpoint recovery and verification to the owning Worktree.
+- Keep package identity checks for plan, install and update. Verify and uninstall continue to use installed ownership state.
 
 - Isolate Windows current receipts by repository and normalized Worktree root; retain repository summaries for compatibility, preserve sibling cursors and bind global Workstream ownership to the publishing Worktree. Refuse ambiguous legacy mapping, missing scoped receipts and unsafe sibling takeovers; preserve append-only validation and exact journal replay across sibling publications.
 - Add actual installed linked-Worktree isolation and published-provenance negative fixtures with byte-preservation checks; project hook and premerge consumers select independently derived scoped receipt paths. Native POSIX strict/isolation parity remains unverified.

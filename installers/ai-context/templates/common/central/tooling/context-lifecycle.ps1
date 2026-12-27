@@ -838,13 +838,13 @@ function Complete-PendingCheckpoint {
         if ($previousText.ExitCode -ne 0) {
             $legacyText = Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', ([string]$Journal.baseCommit + ':' + $ownerPaths.LegacyManifest)) -AllowFailure
             if ($legacyText.ExitCode -eq 0) {
-                $legacyPrevious = $legacyText.Output | ConvertFrom-Json
+                $legacyPrevious = ConvertFrom-ContinuityGitJson $legacyText.Output
                 if ($legacyPrevious.PSObject.Properties.Name -contains 'memberWorktree' -and
                     (Get-ContinuityNormalizedMemberRoot -MemberRoot ([string]$legacyPrevious.memberWorktree)) -ceq (Get-ContinuityNormalizedMemberRoot -MemberRoot $memberRootFullPath)) { $previousText = $legacyText }
             }
         }
         if ($previousText.ExitCode -eq 0) {
-            $previousManifest = $previousText.Output | ConvertFrom-Json
+            $previousManifest = ConvertFrom-ContinuityGitJson $previousText.Output
             if ($previousManifest.PSObject.Properties.Name -contains 'continuity' -and $null -ne $previousManifest.continuity.workstreamPath) {
                 $previousPath = [string]$previousManifest.continuity.workstreamPath
                 if ($previousPath -notmatch '^workstreams/(active|archive)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$') { throw 'CONTEXT_UNSYNCED: previous workstream path is invalid.' }
@@ -867,7 +867,7 @@ function Complete-PendingCheckpoint {
         if ($currentHead -cne [string]$Journal.baseCommit) {
             # A process can stop after Git commits but before its journal update.
             $parent = (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('rev-parse','HEAD^')).Output
-            $candidate = (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', ('HEAD:' + $ownerPaths.Manifest))).Output | ConvertFrom-Json
+            $candidate = ConvertFrom-ContinuityGitJson (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', ('HEAD:' + $ownerPaths.Manifest))).Output
             if ($parent -cne [string]$Journal.baseCommit -or [string]$candidate.checkpointId -cne [string]$Journal.id) { throw 'CONTEXT_UNSYNCED: context history changed before pending checkpoint commit; manual recovery required.' }
             Assert-CheckpointJournalFiles -Journal $Journal -Root $contextRoot -Revision $currentHead
             $Journal.commit = $currentHead
@@ -902,7 +902,7 @@ function Complete-PendingCheckpoint {
         }
     }
     $manifestText = (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', ([string]$Journal.commit + ':' + $ownerPaths.Manifest))).Output
-    $publishedManifest = $manifestText | ConvertFrom-Json
+    $publishedManifest = ConvertFrom-ContinuityGitJson $manifestText
     if ([string]$publishedManifest.checkpointId -cne [string]$Journal.id -or [string]$publishedManifest.checkpointPayloadSha256 -cne [string]$Journal.payloadSha256 -or [string]$publishedManifest.session -cne [string]$Journal.session -or [string]$publishedManifest.worktreeFingerprint -cne [string]$Journal.sourceFingerprint -or [string]$publishedManifest.memberWorktree -cne $memberRootFullPath -or [string]$publishedManifest.worktreeId -cne $ownerPaths.WorktreeId -or
         [string]$publishedManifest.receiptPaths.manifest -cne $ownerPaths.Manifest -or [string]$publishedManifest.receiptPaths.state -cne $ownerPaths.State -or [string]$publishedManifest.receiptPaths.handoff -cne $ownerPaths.Handoff) { throw 'CONTEXT_UNSYNCED: pending checkpoint provenance does not match its immutable journal.' }
     if (-not [string]::IsNullOrWhiteSpace((Invoke-Git -WorkingDirectory $contextRoot -Arguments @('status','--porcelain')).Output)) { throw 'CONTEXT_UNSYNCED: dirty context cache prevents checkpoint publication recovery.' }
@@ -919,7 +919,7 @@ function Complete-PendingCheckpoint {
     if ([int]$checkpoint.schemaVersion -eq 2) {
         if ($null -ne $checkpoint.continuity.workstream) { $currentPaths += Get-ContinuityWorkstreamRelativePath -Workstream $checkpoint.continuity.workstream }
         $ledgerPath = Get-ContinuityValidationLedgerPath -Repository $repo
-        $committedLedger = (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', ([string]$Journal.commit + ':' + $ledgerPath))).Output | ConvertFrom-Json
+        $committedLedger = ConvertFrom-ContinuityGitJson (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', ([string]$Journal.commit + ':' + $ledgerPath))).Output
         $currentLedger = Get-ContinuityValidationLedger -ContextRoot $contextRoot -Repository $repo
         $oldEntries = @($committedLedger.entries); $newEntries = @($currentLedger.entries)
         if ($newEntries.Count -lt $oldEntries.Count) { throw 'CONTEXT_UNSYNCED: validation ledger lost previously published entries.' }
@@ -932,7 +932,7 @@ function Complete-PendingCheckpoint {
     $freshMember = Get-GitState -Root $memberRootFullPath
     if ($freshMember.fingerprint -cne [string]$Journal.sourceFingerprint -or $freshMember.head -cne [string]$Journal.sourceCommit -or $freshMember.branch -cne [string]$Journal.sourceBranch) { throw 'CONTEXT_UNSYNCED: source changed during checkpoint publication; published context is historical. Preserve journal and create an explicitly reviewed recovery checkpoint.' }
     Write-RuntimeBundle -MemberRoot $memberRootFullPath -ContextRoot $contextRoot -Config $config -ContextFreshness $checkpointFreshness | Out-Null
-    if (-not (Test-Path -LiteralPath $CheckpointPath -PathType Leaf) -or (Get-FileHash -LiteralPath $CheckpointPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$Journal.payloadSha256) {
+    if (-not (Test-Path -LiteralPath $CheckpointPath -PathType Leaf) -or (Get-ContinuityTransferFileHash -Path $CheckpointPath) -cne [string]$Journal.payloadSha256) {
         throw 'CONTEXT_UNSYNCED: checkpoint payload changed during publication; new decisions and prior journal were preserved.'
     }
     $Journal.phase = 'completed'

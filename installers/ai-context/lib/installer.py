@@ -649,11 +649,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     ns = build_parser().parse_args()
     try:
-        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8-sig"))
-        version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
-        if (manifest.get("id") != INSTALLER_ID or manifest.get("version") != INSTALLER_VERSION
-                or version != INSTALLER_VERSION or not re.fullmatch(r"\d+\.\d+\.\d+", version)):
-            raise InstallerError("Invalid installer manifest/VERSION identity or version mismatch.", 2)
+        if ns.operation in {"plan", "install", "update"}:
+            manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8-sig"))
+            version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
+            if (manifest.get("id") != INSTALLER_ID or manifest.get("version") != INSTALLER_VERSION
+                    or version != INSTALLER_VERSION or not re.fullmatch(r"\d+\.\d+\.\d+", version)):
+                raise InstallerError("Invalid installer manifest/VERSION identity or version mismatch.", 2)
         root = canonical_target(ns.target)
         state = read_state(root)
         if ns.operation == "verify":

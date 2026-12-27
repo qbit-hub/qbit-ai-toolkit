@@ -9,10 +9,128 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 function Fail([string]$Why) { throw "CONTEXT_UNSYNCED: $Why" }
+function Get-ContextSyncFileSha256([string]$Path) {
+  $stream=[IO.File]::OpenRead($Path)
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose(); $stream.Dispose() }
+}
+function Assert-NotReparsePoint([string]$Path,[string]$Label,[switch]$Required) {
+  $item=Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if($null -eq $item) {
+    if($Required){Fail "$Label missing"}
+    return
+  }
+  if(($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0){Fail "$Label is a reparse point"}
+}
+function Assert-PathNoReparsePoint([string]$BasePath,[string]$RelativePath,[string]$Label) {
+  if([IO.Path]::IsPathRooted($RelativePath) -or $RelativePath -match '(^|[\\/])\.\.([\\/]|$)'){Fail "$Label path is unsafe"}
+  $current=[IO.Path]::GetFullPath($BasePath)
+  foreach($segment in $RelativePath.Replace([char]92,[char]47).Split('/')) {
+    if([string]::IsNullOrWhiteSpace($segment) -or $segment -eq '.'){continue}
+    $current=Join-Path $current $segment
+    Assert-NotReparsePoint $current $Label -Required
+  }
+  return $current
+}
+function Assert-ExistingPathNoReparsePoint([string]$BasePath,[string]$RelativePath,[string]$Label) {
+  if([IO.Path]::IsPathRooted($RelativePath) -or $RelativePath -match '(^|[\\/])\.\.([\\/]|$)'){Fail "$Label path is unsafe"}
+  $current=[IO.Path]::GetFullPath($BasePath)
+  foreach($segment in $RelativePath.Replace([char]92,[char]47).Split('/')) {
+    if([string]::IsNullOrWhiteSpace($segment) -or $segment -eq '.'){continue}
+    $current=Join-Path $current $segment
+    $item=Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+    if($null -eq $item){break}
+    if(($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0){Fail "$Label is a reparse point"}
+  }
+  return $current
+}
+Assert-NotReparsePoint $PSCommandPath 'strict sync gate script' -Required
 function Quote-Argument([string]$Value) {
   return '"' + [regex]::Replace([regex]::Replace($Value, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
 }
-function Run-Checked([string]$Program,[string[]]$Arguments) {
+if (-not ('Qbit.AIContext.ProcessJob' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+namespace Qbit.AIContext {
+  public sealed class ProcessJob : IDisposable {
+    private IntPtr _handle;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicLimitInformation {
+      public long PerProcessUserTimeLimit;
+      public long PerJobUserTimeLimit;
+      public uint LimitFlags;
+      public UIntPtr MinimumWorkingSetSize;
+      public UIntPtr MaximumWorkingSetSize;
+      public uint ActiveProcessLimit;
+      public UIntPtr Affinity;
+      public uint PriorityClass;
+      public uint SchedulingClass;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters {
+      public ulong ReadOperationCount;
+      public ulong WriteOperationCount;
+      public ulong OtherOperationCount;
+      public ulong ReadTransferCount;
+      public ulong WriteTransferCount;
+      public ulong OtherTransferCount;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ExtendedLimitInformation {
+      public BasicLimitInformation BasicLimitInformation;
+      public IoCounters IoInfo;
+      public UIntPtr ProcessMemoryLimit;
+      public UIntPtr JobMemoryLimit;
+      public UIntPtr PeakProcessMemoryUsed;
+      public UIntPtr PeakJobMemoryUsed;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+    public ProcessJob() {
+      _handle = CreateJobObject(IntPtr.Zero, null);
+      if (_handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+      ExtendedLimitInformation info = new ExtendedLimitInformation();
+      info.BasicLimitInformation.LimitFlags = 0x2000;
+      IntPtr buffer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(ExtendedLimitInformation)));
+      try {
+        Marshal.StructureToPtr(info, buffer, false);
+        if (!SetInformationJobObject(_handle, 9, buffer, (uint)Marshal.SizeOf(typeof(ExtendedLimitInformation)))) {
+          throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+      } catch {
+        CloseHandle(_handle);
+        _handle = IntPtr.Zero;
+        throw;
+      } finally {
+        Marshal.FreeHGlobal(buffer);
+      }
+    }
+    public void Assign(Process process) {
+      if (_handle == IntPtr.Zero) throw new ObjectDisposedException("ProcessJob");
+      if (!AssignProcessToJobObject(_handle, process.Handle)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+    public void Dispose() {
+      if (_handle != IntPtr.Zero) {
+        IntPtr handle = _handle;
+        _handle = IntPtr.Zero;
+        CloseHandle(handle);
+      }
+    }
+  }
+}
+'@ | Out-Null
+}
+function Run-Checked([string]$Program,[string[]]$Arguments,[System.Threading.EventWaitHandle]$StartGate = $null) {
   $psi=New-Object Diagnostics.ProcessStartInfo
   $psi.FileName=$Program
   $psi.Arguments=(@($Arguments|ForEach-Object {Quote-Argument $_}) -join ' ')
@@ -22,32 +140,127 @@ function Run-Checked([string]$Program,[string[]]$Arguments) {
   $psi.StandardErrorEncoding=New-Object Text.UTF8Encoding($false,$true)
   $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT']='0'
   $proc=New-Object Diagnostics.Process
+  $job=$null
   $proc.StartInfo=$psi
   try {
+    $job=New-Object Qbit.AIContext.ProcessJob
     [void]$proc.Start()
-    $out=$proc.StandardOutput.ReadToEndAsync(); $err=$proc.StandardError.ReadToEndAsync()
-    if(-not $proc.WaitForExit($TimeoutSeconds*1000)) {
-      # Kill the child tree as well, so a timed-out checkpoint cannot keep writing.
-      & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
-      Fail 'verification timed out; preserve the cache and inspect the pending checkpoint before retry'
+    try { $job.Assign($proc) }
+    catch {
+      try { $proc.Kill() } catch {}
+      throw 'Unable to attach verification process to a kill-on-close Job Object; refusing unbounded execution.'
     }
+    $out=$proc.StandardOutput.ReadToEndAsync(); $err=$proc.StandardError.ReadToEndAsync()
+    if($null -ne $StartGate){[void]$StartGate.Set()}
+    $timedOut=-not $proc.WaitForExit($TimeoutSeconds*1000)
+    if($timedOut -and -not $proc.HasExited){
+      try {
+        $taskkill=Join-Path $env:SystemRoot 'System32\taskkill.exe'
+        if(Test-Path -LiteralPath $taskkill){& $taskkill /PID $proc.Id /T /F 2>$null | Out-Null}
+      } catch {}
+    }
+    $job.Dispose(); $job=$null
+    if($timedOut -and -not $proc.WaitForExit(5000)) {
+      try { $proc.Kill() } catch {}
+      [void]$proc.WaitForExit(5000)
+    }
+    $output=$out.GetAwaiter().GetResult()
+    $errorText=$err.GetAwaiter().GetResult()
+    if($timedOut){Fail 'verification timed out; child process tree terminated; preserve the cache and inspect the pending checkpoint before retry'}
     if($proc.ExitCode -ne 0){Fail ("command failed ("+[IO.Path]::GetFileName($Program)+", exit "+$proc.ExitCode+"); inspect lifecycle status and pending checkpoint; check credentials, remote, or divergent history")}
-    return $out.GetAwaiter().GetResult().Trim()
-  } finally {$proc.Dispose()}
+    return $output.Trim()
+  } finally {
+    if($null -ne $job){$job.Dispose()}
+    $proc.Dispose()
+  }
 }
 function Invoke-GitChecked([string[]]$ArgsList) {
   try {return Run-Checked (Get-Command git.exe -ErrorAction Stop).Source (@('-c','core.longpaths=true')+$ArgsList)}
   catch { $verb=if($ArgsList[0] -eq '-C'){$ArgsList[2]}else{$ArgsList[0]}; Fail ("Git "+$verb+" verification failed: "+$_.Exception.Message) }
 }
-function Lifecycle([string]$Root,[string]$Action) {
+
+function Assert-CheckpointRecoveryEngine([string]$Root,$Config,[string]$BaseCommit) {
+  $cache=Assert-PathNoReparsePoint $Root ([string]$Config.context.cachePath) 'checkpoint recovery cache path'
+  $gitMetadata=Join-Path $cache '.git'
+  if(-not (Test-Path -LiteralPath $gitMetadata)){Fail 'checkpoint recovery cache is not a Git repository'}
+  Assert-NotReparsePoint $gitMetadata 'checkpoint recovery Git metadata' -Required
+  $offlineMarker=Join-Path $Root '.ai-bridge\context-offline.json'
+  Assert-NotReparsePoint $offlineMarker 'offline context marker'
+  if(Test-Path -LiteralPath $offlineMarker){Fail 'offline context marker present; reconnect before strict checkpoint recovery'}
+  $configFile=Join-Path $Root '.ai\context\config.json'
+  foreach($configItem in @((Join-Path $Root '.ai'),(Join-Path $Root '.ai\context'),$configFile)) {
+    Assert-NotReparsePoint $configItem 'checkpoint recovery configuration path' -Required
+  }
+  $remote=[string]$Config.context.remote
+  if(-not $remote -or $remote -match '^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]*@'){Fail 'unsafe central remote'}
+  $origin=Invoke-GitChecked @('-C',$cache,'remote','get-url','origin')
+  if($remote -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://' -and $remote -notmatch '^[^\\/]+@[^:]+:') {
+    if(-not [IO.Path]::IsPathRooted($remote)){$remote=Join-Path $Root $remote}
+    $remote=[IO.Path]::GetFullPath($remote).TrimEnd('\','/')
+    $origin=[IO.Path]::GetFullPath($origin).TrimEnd('\','/')
+  }
+  if($origin.TrimEnd('/') -ne $remote.TrimEnd('/')){Fail 'checkpoint recovery origin does not match configured context remote'}
+  $branch=Invoke-GitChecked @('-C',$cache,'rev-parse','--abbrev-ref','HEAD')
+  if($branch -cne [string]$Config.context.branch){Fail 'checkpoint recovery context branch mismatch'}
+  if($branch -notmatch '^[a-zA-Z0-9._/-]+$' -or $branch -match '\.\.|//|^/|/$'){Fail 'unsafe context branch'}
+  if($BaseCommit -notmatch '^[0-9a-f]{40,64}$'){Fail 'pending checkpoint base commit is invalid'}
+  Invoke-GitChecked @('-C',$cache,'cat-file','-e',($BaseCommit+'^{commit}')) | Out-Null
+  $cacheHead=Invoke-GitChecked @('-C',$cache,'rev-parse','HEAD')
+  Invoke-GitChecked @('-C',$cache,'merge-base','--is-ancestor',$BaseCommit,$cacheHead) | Out-Null
+  $enginePath=Join-Path $cache 'tooling\context-lifecycle.ps1'
+  $continuityPath=Join-Path $cache 'tooling\context-continuity.ps1'
+  $toolingDir=Join-Path $cache 'tooling'
+  foreach($toolingItem in @($toolingDir,$enginePath,$continuityPath)) {
+    if(-not (Test-Path -LiteralPath $toolingItem)){Fail 'checkpoint recovery tooling dependency missing'}
+    $item=Get-Item -LiteralPath $toolingItem -Force
+    if(($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0){Fail 'checkpoint recovery tooling dependency is a reparse point'}
+  }
+  foreach($entry in @(@{Path=$enginePath;Relative='tooling/context-lifecycle.ps1'},@{Path=$continuityPath;Relative='tooling/context-continuity.ps1'})) {
+    $tree=Invoke-GitChecked @('-C',$cache,'ls-tree',$BaseCommit,'--',[string]$entry.Relative)
+    if($tree -notmatch ('^100644 blob [0-9a-f]{40,64}\s+'+[regex]::Escape([string]$entry.Relative)+'$')){Fail 'checkpoint recovery tooling dependency is not a regular tracked file at the journal base'}
+    Invoke-GitChecked @('-C',$cache,'diff','--quiet',$BaseCommit,'--',[string]$entry.Relative) | Out-Null
+    Invoke-GitChecked @('-C',$cache,'diff','--quiet',$cacheHead,'--',[string]$entry.Relative) | Out-Null
+  }
+  return $enginePath
+}
+function Lifecycle([string]$Root,[string]$Action,[string]$EnginePath='',[switch]$UseCentralEngine) {
   $launcher=Join-Path $Root '.ai\context\context.ps1'
+  Assert-NotReparsePoint $launcher 'member launcher' -Required
   if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { Fail "member launcher missing" }
-  Run-Checked (Get-Command powershell.exe -ErrorAction Stop).Source @('-NoProfile','-ExecutionPolicy','Bypass','-File',$launcher,$Action) | Out-Null
+  $eventName='Local\QbitAIContext-'+[Guid]::NewGuid().ToString('N')
+  $createdNew=$false
+  $startGate=[System.Threading.EventWaitHandle]::new($false,[System.Threading.EventResetMode]::ManualReset,$eventName,[ref]$createdNew)
+  if(-not $createdNew){$startGate.Dispose();Fail 'unable to create a private lifecycle start barrier'}
+  $safeAction=$Action.Replace("'","''")
+  if($UseCentralEngine) {
+    Assert-NotReparsePoint $EnginePath 'verified checkpoint recovery engine' -Required
+    if(-not (Test-Path -LiteralPath $EnginePath -PathType Leaf)){Fail 'verified checkpoint recovery engine missing'}
+    $configFile=Join-Path $Root '.ai\context\config.json'
+    $safeScript=$EnginePath.Replace("'","''")
+    $safeRoot=$Root.Replace("'","''")
+    $safeConfig=$configFile.Replace("'","''")
+    $arguments="-Action '$safeAction' -RepositoryRoot '$safeRoot' -ConfigPath '$safeConfig'"
+  } else {
+    $safeScript=$launcher.Replace("'","''")
+    $arguments="'$safeAction'"
+  }
+  $bootstrap = '$ErrorActionPreference=''Stop''; $gate=[System.Threading.EventWaitHandle]::OpenExisting(''{0}''); try {{ [void]$gate.WaitOne() }} finally {{ $gate.Dispose() }}; & ''{1}'' {2}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}' -f $eventName,$safeScript,$arguments
+  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+  try {
+    $powerShellHost=(Get-Process -Id $PID -ErrorAction Stop).Path
+    if([string]::IsNullOrWhiteSpace($powerShellHost)){Fail 'unable to resolve the current PowerShell host executable'}
+    Run-Checked $powerShellHost @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) $startGate | Out-Null
+  } finally {
+    $startGate.Dispose()
+  }
 }
 function Assert-Synced([string]$Root,$Config,[datetime]$NotBefore,[bool]$Fresh) {
-  $rtFile=Join-Path $Root '.ai-bridge\context-runtime.json'
-  $mdFile=Join-Path $Root '.ai-bridge\context-runtime.md'
+  $bridgeRoot=Join-Path $Root '.ai-bridge'
+  Assert-NotReparsePoint $bridgeRoot 'runtime bridge directory' -Required
+  $rtFile=Join-Path $bridgeRoot 'context-runtime.json'
+  $mdFile=Join-Path $bridgeRoot 'context-runtime.md'
   foreach($p in @($rtFile,$mdFile)) {
+    Assert-NotReparsePoint $p 'runtime evidence file' -Required
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Fail "runtime evidence missing" }
     $f=Get-Item -LiteralPath $p
     if ($f.Length -eq 0) { Fail "runtime evidence empty" }
@@ -66,10 +279,14 @@ function Assert-Synced([string]$Root,$Config,[datetime]$NotBefore,[bool]$Fresh) 
   if ($rt.context.freshness -ne 'CURRENT_OR_FETCHED') { Fail "context freshness unhealthy" }
   $memberHead=Invoke-GitChecked @('-C',$Root,'rev-parse','HEAD')
   if ([string]$rt.member.head -ne $memberHead) { Fail "runtime member HEAD stale" }
+  $memberBranch=Invoke-GitChecked @('-C',$Root,'rev-parse','--abbrev-ref','HEAD')
+  if ([string]$rt.member.branch -cne $memberBranch) { Fail 'runtime member branch stale' }
   if([string]::IsNullOrWhiteSpace([string]$rt.member.fingerprint)){Fail 'current-source fingerprint missing'}
   if([IO.Path]::GetFullPath([string]$rt.member.root).TrimEnd('\') -ine $Root.TrimEnd('\')){Fail 'runtime Worktree identity mismatch'}
-  $cache=Join-Path $Root ([string]$Config.context.cachePath)
+  $cache=Assert-PathNoReparsePoint $Root ([string]$Config.context.cachePath) 'context cache path'
   if (-not (Test-Path -LiteralPath $cache -PathType Container)) { Fail "context cache missing" }
+  $gitMetadata=Join-Path $cache '.git'
+  Assert-NotReparsePoint $gitMetadata 'context cache Git metadata' -Required
   $head=Invoke-GitChecked @('-C',$cache,'rev-parse','HEAD')
   $origin=Invoke-GitChecked @('-C',$cache,'remote','get-url','origin')
   $remote=[string]$Config.context.remote
@@ -110,6 +327,10 @@ function Resolve-ReceiptPaths([string]$Cache,[string]$Root,[string]$Repository) 
   if([IO.Path]::GetFullPath([string]$record.memberWorktree).TrimEnd('\') -ine $Root.TrimEnd('\')){Fail 'published Manifest does not represent the current owning source state'}
   return [pscustomobject]@{Manifest=$legacy;State=('state/repositories/'+$Repository+'.md');Handoff=('handoffs/repositories/'+$Repository+'.md');WorktreeId=$id;Scoped=$false}
 }
+function Read-PublishedJson([string]$Cache,[string]$ObjectPath) {
+  $json=Invoke-GitChecked @('-C',$Cache,'show',$ObjectPath)
+  return ($json.TrimStart([char]0xFEFF) | ConvertFrom-Json)
+}
 function Assert-PublishedValidationLedger([string]$Cache,[string]$Publication,[string]$CurrentHead,[string]$Repository,$Continuity) {
   # Derive this path independently: a Manifest cannot redirect validation proof
   # to an unrelated repository or replace append-only history with a new file.
@@ -117,8 +338,8 @@ function Assert-PublishedValidationLedger([string]$Cache,[string]$Publication,[s
   if($Continuity.PSObject.Properties.Name -notcontains 'validationLedgerPath' -or
      [string]$Continuity.validationLedgerPath -cne $relative){Fail 'published validation ledger path mismatch'}
   try {
-    $published=Invoke-GitChecked @('-C',$Cache,'show',($Publication+':'+$relative)) | ConvertFrom-Json
-    $current=Invoke-GitChecked @('-C',$Cache,'show',($CurrentHead+':'+$relative)) | ConvertFrom-Json
+    $published=Read-PublishedJson $Cache ($Publication+':'+$relative)
+    $current=Read-PublishedJson $Cache ($CurrentHead+':'+$relative)
   } catch {Fail 'published validation ledger absent or invalid'}
   foreach($ledger in @($published,$current)){
     if($null -eq $ledger -or $ledger.PSObject.Properties.Name -notcontains 'schemaVersion' -or
@@ -269,7 +490,7 @@ function Get-ContinuityLegacyReview([string]$ContextRoot,[string]$Repository,[st
 function Assert-PublishedCheckpoint([string]$Cache,$Current,$Config) {
   $receipt=Resolve-ReceiptPaths $Cache $Current.Root ([string]$Config.repository)
   $relative=$receipt.Manifest
-  $manifest=Invoke-GitChecked @('-C',$Cache,'show',($Current.Head+':'+$relative)) | ConvertFrom-Json
+  $manifest=Read-PublishedJson $Cache ($Current.Head+':'+$relative)
   if($manifest.schemaVersion -ne 1 -or $manifest.repository -ne $Config.repository -or
      $manifest.project -ne $Config.project -or $manifest.commit -ne $Current.RootHead -or
      $manifest.worktreeFingerprint -ne $Current.RootFingerprint -or
@@ -327,13 +548,15 @@ function Assert-PublishedCheckpoint([string]$Cache,$Current,$Config) {
   if(-not $sessionText.Contains(('Checkpoint ID: '+[string]$manifest.checkpointId)) -or
      -not $sessionText.ToLowerInvariant().Contains(('Checkpoint payload SHA256: '+[string]$manifest.checkpointPayloadSha256).ToLowerInvariant())){Fail 'Session checkpoint identity or payload digest mismatch'}
   $pendingPayload=Join-Path $Current.Root '.ai-bridge/context-checkpoint.json'
+  Assert-NotReparsePoint $pendingPayload 'pending checkpoint payload'
+  if((Test-Path -LiteralPath $pendingPayload) -and -not (Test-Path -LiteralPath $pendingPayload -PathType Leaf)){Fail 'pending checkpoint payload is not a regular file'}
   if(Test-Path -LiteralPath $pendingPayload -PathType Leaf){
-    if((Get-FileHash -LiteralPath $pendingPayload -Algorithm SHA256).Hash -ne [string]$manifest.checkpointPayloadSha256){Fail 'unpublished durable decisions or checkpoint payload remain pending'}
+    if((Get-ContextSyncFileSha256 $pendingPayload) -ne [string]$manifest.checkpointPayloadSha256){Fail 'unpublished durable decisions or checkpoint payload remain pending'}
   }
   if($manifest.continuity.mode -eq 'tracked'){
     $wsPath=[string]$manifest.continuity.workstreamPath
     if($wsPath -notmatch '^workstreams/(active|archive)/[a-zA-Z0-9._-]+\.json$' -or @($changed -split '[\r\n]+') -notcontains $wsPath){Fail 'Workstream was not committed with Manifest'}
-    $ws=Invoke-GitChecked @('-C',$Cache,'show',($Current.Head+':'+$wsPath)) | ConvertFrom-Json
+    $ws=Read-PublishedJson $Cache ($Current.Head+':'+$wsPath)
     if((Invoke-GitChecked @('-C',$Cache,'rev-parse',($publication+':'+$wsPath))) -ne
        (Invoke-GitChecked @('-C',$Cache,'rev-parse',($Current.Head+':'+$wsPath)))){Fail 'Workstream changed after Manifest publication'}
     if($ws.id -ne $manifest.continuity.workstreamId -or $ws.status -ne $manifest.continuity.workstreamStatus -or
@@ -349,7 +572,11 @@ try {
   $root=(Resolve-Path -LiteralPath $MemberPath).Path
   $gitRoot=Invoke-GitChecked @('-C',$root,'rev-parse','--show-toplevel')
   if ([IO.Path]::GetFullPath($root).TrimEnd('\') -ine [IO.Path]::GetFullPath($gitRoot).TrimEnd('\')) { Fail "must target repository root" }
-  $configFile=Join-Path $root '.ai\context\config.json'
+  Assert-NotReparsePoint $MemberPath 'member root' -Required
+  $aiRoot=Join-Path $root '.ai'
+  $contextDir=Join-Path $aiRoot 'context'
+  $configFile=Join-Path $contextDir 'config.json'
+  foreach($configItem in @($aiRoot,$contextDir,$configFile)){Assert-NotReparsePoint $configItem 'member configuration path' -Required}
   if (-not (Test-Path -LiteralPath $configFile -PathType Leaf)) { Fail "configuration missing" }
   try { $cfg=Get-Content -Encoding UTF8 -LiteralPath $configFile -Raw|ConvertFrom-Json }
   catch { Fail "configuration malformed" }
@@ -358,6 +585,13 @@ try {
   if([IO.Path]::IsPathRooted($path) -or $path -match '(^|[\\/])\.\.([\\/]|$)'){Fail "unsafe cache path"}
   $started=[datetime]::UtcNow
   if($Mode -eq 'Start'){
+    $bridgeRoot=Join-Path $root '.ai-bridge'
+    Assert-NotReparsePoint $bridgeRoot 'runtime bridge directory' -Required
+    foreach($runtimeEvidence in @((Join-Path $bridgeRoot 'context-runtime.json'),(Join-Path $bridgeRoot 'context-runtime.md'),(Join-Path $bridgeRoot 'context-offline.json'))){
+      Assert-NotReparsePoint $runtimeEvidence 'runtime bridge evidence'
+    }
+    $preflightCache=Assert-ExistingPathNoReparsePoint $root $path 'context cache path'
+    Assert-NotReparsePoint (Join-Path $preflightCache '.git') 'context cache Git metadata'
     Lifecycle $root 'start'
     $result=Assert-Synced $root $cfg $started $true
     Write-Host "CONTEXT_SYNC_OK: Start $($result.Member) $($result.Head)"
@@ -377,102 +611,88 @@ try {
     Write-Host "CONTEXT_SYNC_OK: Verify $($result.Member) $($result.Head)"
     exit 0
   }
-  $payload=Join-Path $root '.ai-bridge\context-checkpoint.json'
+  $bridgeRoot=Join-Path $root '.ai-bridge'
+  Assert-NotReparsePoint $bridgeRoot 'checkpoint bridge directory' -Required
+  if(-not $cfg.behavior -or $cfg.behavior.PSObject.Properties.Name -notcontains 'pushContext' -or
+     $cfg.behavior.pushContext -isnot [bool] -or -not $cfg.behavior.pushContext){
+    Fail 'strict checkpoint requires boolean behavior.pushContext=true; local-only publication cannot close a milestone'
+  }
+  $offlineMarker=Join-Path $bridgeRoot 'context-offline.json'
+  Assert-NotReparsePoint $offlineMarker 'offline context marker'
+  if(Test-Path -LiteralPath $offlineMarker){Fail 'offline context marker present; reconnect before strict checkpoint publication'}
+  $payload=Join-Path $bridgeRoot 'context-checkpoint.json'
+  Assert-NotReparsePoint $payload 'checkpoint payload' -Required
   if(-not (Test-Path -LiteralPath $payload -PathType Leaf)){Fail "checkpoint payload missing"}
   try{$cp=Get-Content -Encoding UTF8 -LiteralPath $payload -Raw|ConvertFrom-Json}
   catch{Fail "checkpoint payload invalid JSON"}
   if($cp.schemaVersion -ne 2 -or $cp.repository -ne $cfg.repository -or -not $cp.continuity){
     Fail "schema v2 checkpoint and matching repository/continuity required"
   }
-  $expectedPayloadHash=(Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
-  $journalFile=Join-Path $root '.ai-bridge/context-checkpoint-pending.json'
+  $expectedPayloadHash=Get-ContextSyncFileSha256 $payload
+  $journalFile=Join-Path $bridgeRoot 'context-checkpoint-pending.json'
+  $previousJournal=Join-Path $bridgeRoot 'context-checkpoint-pending.json.previous'
+  Assert-NotReparsePoint $journalFile 'pending checkpoint journal'
+  Assert-NotReparsePoint $previousJournal 'previous checkpoint journal'
+  if((Test-Path -LiteralPath $journalFile) -and -not(Test-Path -LiteralPath $journalFile -PathType Leaf)){Fail 'pending checkpoint journal is not a regular file'}
+  if((Test-Path -LiteralPath $previousJournal) -and -not(Test-Path -LiteralPath $previousJournal -PathType Leaf)){Fail 'previous checkpoint journal is not a regular file'}
   $retryJournal=$null
   if(Test-Path -LiteralPath $journalFile -PathType Leaf){
-    $candidate=Get-Content -Encoding UTF8 -LiteralPath $journalFile -Raw | ConvertFrom-Json
+    try{$candidate=Get-Content -Encoding UTF8 -LiteralPath $journalFile -Raw|ConvertFrom-Json}
+    catch{Fail 'pending checkpoint journal invalid JSON; preserve it for diagnosis'}
     if($candidate.payloadSha256 -eq $expectedPayloadHash -and $candidate.repository -eq $cfg.repository -and
-       [IO.Path]::GetFullPath([string]$candidate.memberRoot).TrimEnd('\') -ieq $root.TrimEnd('\')){$retryJournal=$candidate}
+       [IO.Path]::GetFullPath([string]$candidate.memberRoot).TrimEnd('\') -ieq $root.TrimEnd('\')){
+      $retryJournal=$candidate
+    }
   }
+  $enginePath=''
+  $useCentralEngine=$false
   if($null -ne $retryJournal){
-    # The engine validates exact journal/source/file/commit identity under its
-    # exclusive lock. A partially published local HEAD need not equal remote yet.
+    $enginePath=Assert-CheckpointRecoveryEngine $root $cfg ([string]$retryJournal.baseCommit)
     $before=[pscustomobject]@{Head=[string]$retryJournal.baseCommit}
-  } else {$before=Assert-Synced $root $cfg $started $false}
-  Lifecycle $root 'checkpoint'
-  # Recompute member Git state after the publication, not from the previous
-  # start/checkpoint runtime. This catches source edits after capture.
+    $useCentralEngine=$true
+  } else {
+    $before=Assert-Synced $root $cfg $started $false
+  }
+  Lifecycle $root 'checkpoint' $enginePath -UseCentralEngine:$useCentralEngine
   Lifecycle $root 'status'
   $after=Assert-Synced $root $cfg $started $false
   if($before.Head -eq $after.Head){Fail "checkpoint did not produce a new commit"}
-  $cache=Join-Path $root $path
+  $cache=Assert-PathNoReparsePoint $root $path 'published context cache path'
+  $manifest=Assert-PublishedCheckpoint $cache $after $cfg
   $receipt=Resolve-ReceiptPaths $cache $root ([string]$cfg.repository)
-  $memberRecord=$receipt.State
-  $record=Join-Path $cache $memberRecord
-  if(-not (Test-Path -LiteralPath $record -PathType Leaf)){Fail "published member state missing"}
-  # An unrelated Context writer can advance main while the member's state
-  # record remains unchanged. New HEAD alone is never a checkpoint receipt.
-  $ancestry=Invoke-GitChecked @('-C',$cache,'merge-base','--is-ancestor',$before.Head,$after.Head)
-  $changedRecord=Invoke-GitChecked @('-C',$cache,'diff','--name-only',$before.Head,$after.Head,'--',$memberRecord)
-  if($changedRecord -ne $memberRecord){
-    Fail "published Context advanced without a changed state record for this member"
-  }
-  # Bind the publication to the checkpoint payload, not just an incidental
-  # change to the member's status file. The canonical engine writes a per-member
-  # manifest and a freshly added session with the exact checkpoint metadata.
-  $manifestRelative=$receipt.Manifest
-  $changedManifest=Invoke-GitChecked @('-C',$cache,'diff','--name-only',$before.Head,$after.Head,'--',$manifestRelative)
-  if($changedManifest -ne $manifestRelative){Fail "member provenance manifest was not published"}
-  $manifestFile=Join-Path $cache $manifestRelative
-  if(-not(Test-Path -LiteralPath $manifestFile -PathType Leaf)){Fail "member provenance manifest absent"}
-  try{$manifest=Get-Content -Encoding UTF8 -LiteralPath $manifestFile -Raw|ConvertFrom-Json}
-  catch{Fail "member provenance manifest invalid JSON"}
+  $publication=Invoke-GitChecked @('-C',$cache,'log','-1','--format=%H',$after.Head,'--',$receipt.Manifest)
+  if(-not $publication -or $publication -eq $before.Head){Fail 'checkpoint Manifest was not newly published after the operation base'}
+  Invoke-GitChecked @('-C',$cache,'merge-base','--is-ancestor',$before.Head,$publication) | Out-Null
+  $session=[string]$manifest.session
+  $addedSession=Invoke-GitChecked @('-C',$cache,'diff','--diff-filter=A','--name-only',$before.Head,$after.Head,'--',$session)
+  if($addedSession -cne $session){Fail 'checkpoint Session was not newly created after the operation base'}
   if([string]$manifest.checkpointPayloadSha256 -ne $expectedPayloadHash -or
      [string]$manifest.repository -ne [string]$cfg.repository -or
      [string]$manifest.commit -ne [string]$after.RootHead -or
-     [string]::IsNullOrWhiteSpace([string]$after.RootFingerprint) -or
      [string]$manifest.worktreeFingerprint -ne [string]$after.RootFingerprint -or
      [string]$manifest.branch -ne [string]$after.RootBranch -or
      [string]$manifest.dirty -ne [string]$after.RootDirty -or
-     [string]$manifest.scope -ne [string]$cp.scope -or
-     [string]$manifest.status -ne [string]$cp.status){
-    Fail "published member manifest does not match the submitted checkpoint"
+     [string]$manifest.scope -cne [string]$cp.scope -or
+     [string]$manifest.status -cne [string]$cp.status){
+    Fail "published owning Worktree Manifest does not match the submitted checkpoint"
   }
-  if(-not $manifest.continuity -or [string]$manifest.continuity.mode -ne [string]$cp.continuity.mode){
+  if(-not $manifest.continuity -or [string]$manifest.continuity.mode -cne [string]$cp.continuity.mode){
     Fail "published Continuity mode does not match the submitted checkpoint"
   }
-  $session=[string]$manifest.session
-  if($session -notmatch '^sessions/[0-9]{4}/[0-9]{2}/[a-zA-Z0-9._-]+\.md$'){
-    Fail "published checkpoint session path is invalid"
-  }
-  $addedSession=Invoke-GitChecked @('-C',$cache,'diff','--diff-filter=A','--name-only',$before.Head,$after.Head,'--',$session)
-  if($addedSession -ne $session){Fail "published checkpoint did not create its declared session"}
-  $stateText=Get-Content -Encoding UTF8 -LiteralPath $record -Raw
-  if(-not $stateText.Contains([string]$cp.nextAction) -or -not $stateText.Contains($session)){
-    Fail "published member state is not bound to this checkpoint next action and session"
-  }
-  $workstream=$cp.continuity.workstream
-  if($null -ne $workstream){
-    if([string]$manifest.continuity.workstreamId -ne [string]$workstream.id -or
-       [string]$manifest.continuity.workstreamStatus -ne [string]$workstream.status -or
-       [string]$manifest.continuity.currentItemId -ne [string]$workstream.cursor.currentItemId){
-      Fail "published active Workstream/cursor does not match the submitted checkpoint"
-    }
-    $workstreamRelative=[string]$manifest.continuity.workstreamPath
-    if($workstreamRelative -notmatch '^workstreams/(active|archive)/[a-zA-Z0-9._-]+\.json$'){
-      Fail "published active Workstream path invalid"
-    }
-    $changedWorkstream=Invoke-GitChecked @('-C',$cache,'diff','--name-only',$before.Head,$after.Head,'--',$workstreamRelative)
-    if($changedWorkstream -ne $workstreamRelative){Fail "declared Workstream was not published"}
-    try{$publishedWorkstream=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $cache ($workstreamRelative.Replace('/','\'))) -Raw|ConvertFrom-Json}
-    catch{Fail "published Workstream JSON invalid"}
-    if([string]$publishedWorkstream.id -ne [string]$workstream.id -or
-       [string]$publishedWorkstream.lastCheckpoint.session -ne $session -or
-       [string]$publishedWorkstream.cursor.nextAction -ne [string]$cp.nextAction){
-      Fail "published Workstream does not reference the expected session and cursor"
+  if($null -ne $cp.continuity.workstream){
+    $submittedWorkstream=$cp.continuity.workstream
+    if([string]$manifest.continuity.workstreamId -cne [string]$submittedWorkstream.id -or
+       [string]$manifest.continuity.workstreamStatus -cne [string]$submittedWorkstream.status -or
+       [string]$manifest.continuity.currentItemId -cne [string]$submittedWorkstream.cursor.currentItemId){
+      Fail "published owning Workstream/cursor does not match the submitted checkpoint"
     }
   } elseif([string]$manifest.continuity.workstreamId){
     Fail "a snapshot checkpoint cannot publish an unrelated active Workstream"
   }
-  $null=Assert-PublishedCheckpoint $cache $after $cfg
+  $stateText=Invoke-GitChecked @('-C',$cache,'show',($after.Head+':'+$receipt.State))
+  if([string]::IsNullOrWhiteSpace([string]$cp.nextAction) -or -not $stateText.Contains([string]$cp.nextAction)){
+    Fail "published owning state does not contain the submitted checkpoint next action"
+  }
   Write-Host "CONTEXT_SYNC_OK: Checkpoint $($after.Member) $($after.Head)"
   exit 0
 } catch {
