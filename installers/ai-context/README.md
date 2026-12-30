@@ -1,15 +1,48 @@
 # AI Context Lifecycle installer
 
-`installer.ai-context` installs the zero-touch AI context lifecycle as a versioned toolkit asset. The current stable release is `1.2.9` for this source revision (following version `1.2.8`); this source-level designation does not prove that a canonical branch has been merged, deployed, or independently accepted; Continuity v2 is supported on Windows, Linux, and macOS in two modes:
+`installer.ai-context` installs the zero-touch AI context lifecycle as a versioned toolkit asset. The current stable release is `1.3.0` for this source revision (following version `1.2.9`); this source-level designation does not prove that a canonical branch has been merged, deployed, or independently accepted; Continuity v2 is supported on Windows, Linux, and macOS in two modes:
 
 - `member`: installs repository launchers/config plus managed lifecycle blocks in `AGENTS.md`, `AI_CONTEXT.md`, `.gitignore`, and `.ai-bridge/.gitignore`.
 - `central`: installs the canonical lifecycle engines, member launcher templates, checkpoint schema, regression suites, and automation documentation. It seeds project continuity files only when absent; seeded continuity becomes project-owned immediately and is never overwritten or removed by installer update/uninstall.
 
 The installer never runs application dependency installation and never performs `git add`, `git commit`, `git reset`, `git clean`, or `git stash` in the target repository. The lifecycle checkpoint engine performs scoped Git add/commit/push only inside the dedicated central context cache when a validated checkpoint explicitly requests that workflow.
 
-## Windows Stable 1.2.9
+## Independent installation
 
-Windows PowerShell 5.1 and PowerShell 7.7.1 are the certified hosts for the Windows-first 1.2.9 release. Existing Linux and macOS installer, lifecycle and regression support is preserved. Native Strict POSIX certification is deferred.
+AI Context works as a standalone installer. A copy of `installers/ai-context/`
+contains its launchers, engines and templates. Other toolkit installers, AI
+clients, indexing tools and hosting providers are optional. Existing toolkit
+markers and ownership paths identify the installer for safe upgrades.
+
+## Choosing where context lives
+
+Choose stable project and repository IDs independently of directory names and
+Git providers. The central role manages a Git store. The member role connects
+a product checkout to it. Each repository retains its own state, handoff,
+manifest and validation ledger. Windows also scopes receipts by worktree.
+
+| Layout | Configuration |
+| --- | --- |
+| One project repository | Register one ID in an isolated store. A local Git remote is enough. |
+| Private monorepo | Register the root once. Use component pages for packages. A separate context branch in the same private remote can be maintained from a dedicated checkout. |
+| Several repositories | Register each ID in the shared store for a common access boundary, or give each repository its own store and link the common store. |
+
+Use the central installer in a clean checkout of the chosen context branch.
+Set the project and register members in `repositories/repositories.yaml`,
+then publish the store using the team's normal Git workflow. The member uses
+the same project, remote and context branch. Keep the product branch separate.
+All readers of a remote may see the context branch. For public source or
+different access requirements, choose a separate private remote.
+
+An optional `references/context-links/<repository-id>.txt` file in each store
+connects related records. See [link syntax, ownership and examples](templates/common/central/docs/context-automation.md.tpl#context-ownership-and-links).
+The generic launchers run directly. Client-specific hooks can automate invocation.
+
+## Platform coverage in 1.3.0
+
+The strict synchronization gate and reviewed enrollment are Windows features.
+The standalone installer and repository links also support POSIX hosts.
+This release does not certify a native POSIX strict gate.
 
 ## Platform requirements
 
@@ -145,7 +178,7 @@ When connectivity returns, `reconnect` is the only supported automatic exit from
 
 The native Windows lifecycle supports explicitly reviewed independent-root enrollment for preserved unbound legacy evidence. The canonical project-owned record is `references/continuity-reconciliations/<repository>.json`; its exact field contract and invariants are documented in [reviewed legacy enrollment](docs/reviewed-legacy-enrollment.md). It binds the original manifest/state/handoff Git blobs, global Workstream provenance, and named current roots with distinct new initial scopes. It does not manufacture a historical owner, published receipt, validation result, or permission to reopen a terminal Workstream. Runtime keeps old intent visible separately, every checkpoint preserves its bytes, and journal/replay/native Verify bind the immutable review.
 
-On POSIX, recognized reconciliation records cause a write-free unsupported-platform failure; use the native Windows lifecycle for enrolled roots. An ordinary POSIX repository without this record retains its existing behavior. The source-owned `scripts/Invoke-ContextSyncGate.ps1` forwards to the canonical managed gate template; do not self-install this asset into Toolkit. Version remains `1.2.9`; exact Git/source SHA evidence identifies this correction independently from prior 1.2.9 bytes.
+On POSIX, recognized reconciliation records cause a write-free unsupported-platform failure; use the native Windows lifecycle for enrolled roots. An ordinary POSIX repository without this record retains its existing behavior. The source-owned `scripts/Invoke-ContextSyncGate.ps1` forwards to the canonical managed gate template; do not self-install this asset into Toolkit.
 
 ## Security and authority
 

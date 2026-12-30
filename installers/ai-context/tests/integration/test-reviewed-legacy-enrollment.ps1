@@ -100,6 +100,32 @@ try{
     $r=Gate $a 'Verify';Assert ($r.Code -eq 3) 'Enrollment fabricated published receipt'
     $r=Gate $c 'Start';Assert ($r.Code -eq 3) 'Unlisted sibling admitted'
   }
+  $idC=ExpectedId $c
+  $extraPath="references/continuity-enrollments/same-member/$idC.json"
+  $extra=[ordered]@{schemaVersion=1;decision='preserve-legacy-enroll-new-root';authority='Fixture review';repository='same-member';reviewBlob=$reviewBlob;memberWorktree=$c;worktreeId=$idC;scope="enroll-$idC";workstreamId="rollout-$idC"}
+  Case 'local-only supplemental review cannot grant new ownership' {
+    $localPath=Join-Path (Cache $c) $extraPath
+    WriteUtf8 $localPath ($extra|ConvertTo-Json)
+    $r=Gate $c 'Start'
+    Assert ($r.Code -eq 3) 'Local supplemental review admitted a sibling'
+    Remove-Item -LiteralPath $localPath
+  }
+  Case 'additional review preserves historical authority and requires its own first scope' {
+    WriteUtf8 (Join-Path $central $extraPath) ($extra|ConvertTo-Json)
+    CentralPublish 'independently enroll C'
+    $r=Gate $c 'Start'
+    Assert ($r.Code -eq 0) $r.Text
+    $rt=Runtime $c
+    Assert ($rt.continuity.receiptSource -eq 'reviewed-independent-root' -and $rt.continuity.legacyEvidence.independentEnrollment.worktreeId -ceq $idC) 'Wrong additional root'
+    $r=Gate $c 'Verify'
+    Assert ($r.Code -eq 3) 'Additional review substituted for a receipt'
+    Payload $c 'NEW-A' 'enrolled-a'
+    $r=Gate $c 'Checkpoint'
+    Assert ($r.Code -eq 3) 'Additional enrollment accepted another root scope'
+    Publish $c $extra.workstreamId $extra.scope
+    ProtectedUnchanged $c
+    Assert ((Manifest $c).legacyPreservation.reviewBlob -ceq $reviewBlob) 'Lost original review'
+  }
   Case 'wrong first scope snapshot and old global ID cannot consume enrollment' {
     foreach($mode in @('wrong-scope','snapshot','old-global')) {
       Payload $a 'NEW-A' 'enrolled-a';$file=Join-Path $a '.ai-bridge/context-checkpoint.json';$value=Get-Content $file -Raw|ConvertFrom-Json
@@ -153,12 +179,21 @@ try{
   Case 'old global ID remains unavailable after genuine enrollment publication' {
     Payload $a 'LEGACY' 'old-takeover';$before=SourceReceipt $a;$remote=Git $bare @('rev-parse','main');$r=Gate $a 'Checkpoint';Assert ($r.Code -eq 3 -and (SourceReceipt $a) -ceq $before -and (Git $bare @('rev-parse','main')) -ceq $remote) 'Unknown global owner was rebound'
   }
+  Case 'replacing the additional review prevents resumption' {
+    Git $central @('pull','--ff-only','origin','main')|Out-Null
+    $extra.authority='Replaced review'
+    WriteUtf8 (Join-Path $central $extraPath) ($extra|ConvertTo-Json)
+    CentralPublish 'replace the secondary approval'
+    $r=Gate $c 'Start'
+    Assert ($r.Code -eq 3) 'Replaced enrollment admitted'
+    ProtectedUnchanged $c
+  }
   Case 'shared validator source and installed gate remain exact' {
     $source=[IO.File]::ReadAllText((Join-Path $installerRoot 'templates/common/central/tooling/context-continuity.ps1'));$gate=[IO.File]::ReadAllText((Join-Path $installerRoot 'templates/common/member/context-sync-gate.ps1'))
     $pattern='(?s)# The same validator.*?# End shared reviewed legacy validator\.'
     Assert ([regex]::Match($source,$pattern).Value -ceq [regex]::Match($gate,$pattern).Value) 'Engine and native independent validator drifted'
     $r=Run $install @('-Operation','verify','-Target',$a,'-Format','json');Assert ($r.Code -eq 0) $r.Text
-    $r=Run $install @('-Operation','plan','-Target',$a,'-Format','json');Assert ($r.Code -eq 0 -and @(($r.Text|ConvertFrom-Json).actions).Count -eq 0) 'Installed corrected1.2.9 is not idempotent'
+    $r=Run $install @('-Operation','plan','-Target',$a,'-Format','json');Assert ($r.Code -eq 0 -and @(($r.Text|ConvertFrom-Json).actions).Count -eq 0) 'Installed 1.3.0 is not idempotent'
   }
 }catch{$failed=1;$exitCode=1;$results.Add([pscustomobject]@{name='failure';result='FAIL';detail=$_.Exception.Message});Write-Output ('FAIL '+$_.Exception.Message)}
 finally{

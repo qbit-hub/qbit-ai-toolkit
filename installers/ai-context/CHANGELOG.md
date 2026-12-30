@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Add optional, project-owned links between repository records, shared context, monorepo components and external store locators.
+- Keep existing stores compatible without a link file. Resolve references from the committed tree without importing peer content or changing the owning cursor.
+- Match Windows repository ownership exactly and preserve Git path boundaries when line-ending warnings occur. Write generated continuity records as UTF-8 with LF.
+- Support independent Windows roots approved after a legacy enrollment review while preserving protected records. Keep existing POSIX enrollment limitations.
+- Package standalone installation guidance and cross-platform regression tests. No changes to the member configuration or checkpoint schema.
+
 ## 1.2.9 Windows Stable
 
 - Certify the Windows-first release on Windows PowerShell 5.1 and PowerShell 7.7.1. Preserve existing Linux and macOS support and defer native Strict POSIX certification.

@@ -1,4 +1,4 @@
-# Windows continuity verification contract (1.2.9 candidate)
+# Windows continuity verification contract (1.3.0)
 
 This is a fail-closed milestone contract, not a promise of uninterrupted network access. Windows PowerShell 5.1 and PowerShell 7 are tested hosts. The strict gate and the new journal/fingerprint hardening are Windows implementations; native Linux/macOS equivalence has not been certified. Existing POSIX portability support is not evidence of strict parity.
 

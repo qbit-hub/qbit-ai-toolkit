@@ -129,8 +129,17 @@ function Get-ContinuityFingerprint {
     $parts.Add($index)
     # Hash every existing path in one process, including Unicode/space names.
     # A failed batch is not a deletion and must not silently degrade to success.
-    $batch = @($paths | Where-Object {
-        Test-Path -LiteralPath (Join-Path $Root $_) -PathType Leaf
+    # Avoid a PowerShell provider lookup per Git path. Do not treat access
+    # errors or other I/O failures as evidence of deletion.
+    $batch = @(foreach ($path in $paths) {
+        try {
+            $attributes = [IO.File]::GetAttributes([IO.Path]::Combine($Root, $path))
+            if (-not ($attributes -band [IO.FileAttributes]::Directory)) { $path }
+        } catch [IO.FileNotFoundException] {
+            continue
+        } catch [IO.DirectoryNotFoundException] {
+            continue
+        }
     })
     $hashes = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
     if ($batch.Count -gt 0) {
@@ -451,10 +460,57 @@ function Get-ContinuityLegacyReview([string]$ContextRoot,[string]$Repository,[st
 }
 # End shared reviewed legacy validator.
 
+function Get-ContinuityAdditionalEnrollment {
+    param([string]$ContextRoot, [string]$MemberRoot, [string]$Repository, $Review)
+    # The shared validator has checked the original review and all protected
+    # legacy files. Only an independent new scope can be admitted here.
+    $id = Get-ContinuityReviewWorktreeId $MemberRoot
+    $relative = "references/continuity-enrollments/$Repository/$id.json"
+    Assert-ContinuityReviewPath $ContextRoot $relative
+    $blob = Invoke-ContinuityReviewGit $ContextRoot @('rev-parse','--verify',('HEAD:'+$relative)) -AllowFailure
+    if ($blob.Code -ne 0) { return $null }
+    if (-not (Test-ContinuityReviewWorkingBlob $ContextRoot $relative $blob.Text)) {
+        throw 'Additional enrollment differs from the committed record.'
+    }
+    $commit = (Invoke-ContinuityReviewGit $ContextRoot @('log','--format=%H','HEAD','--',$relative)).Text
+    if ($commit -cnotmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' -or
+        $commit -ceq $Review.Proof.reviewCommit -or
+        (Invoke-ContinuityReviewGit $ContextRoot @('rev-parse',($commit+':'+$relative))).Text -cne $blob.Text) {
+        throw 'Additional enrollment must have one immutable addition after the original review.'
+    }
+    $null = Invoke-ContinuityReviewGit $ContextRoot @('merge-base','--is-ancestor',$Review.Proof.reviewCommit,$commit)
+    $config = Read-ContinuityJson -Path (Join-Path $MemberRoot '.ai/context/config.json')
+    $remoteRef = 'refs/remotes/origin/' + [string]$config.context.branch
+    $null = Invoke-ContinuityReviewGit $ContextRoot @('merge-base','--is-ancestor',$commit,$remoteRef)
+    $entry = (Invoke-ContinuityReviewGit $ContextRoot @('show',('HEAD:'+$relative))).Text | ConvertFrom-Json
+    Assert-ContinuityReviewKeys $entry @('schemaVersion','decision','authority','repository','reviewBlob','memberWorktree','worktreeId','scope','workstreamId')
+    foreach ($field in @('decision','authority','repository','reviewBlob','memberWorktree','worktreeId','scope','workstreamId')) {
+        if ($entry.$field -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.$field)) { throw 'Invalid additional enrollment field.' }
+    }
+    if ($entry.schemaVersion -is [array] -or $entry.schemaVersion -ne 1 -or $entry.decision -cne 'preserve-legacy-enroll-new-root' -or
+        $entry.repository -cne $Repository -or $entry.reviewBlob -cne $Review.Proof.reviewBlob -or
+        -not [IO.Path]::IsPathRooted($entry.memberWorktree) -or
+        (Get-ContinuityReviewWorktreeId $entry.memberWorktree) -cne $id -or $entry.worktreeId -cne $id -or
+        $entry.scope -cne ('enroll-'+$id) -or $entry.workstreamId -cne ('rollout-'+$id)) {
+        throw 'Additional enrollment must bind the exact worktree to a new scope and independent workstream.'
+    }
+    $first = (Invoke-ContinuityReviewGit $ContextRoot @('show',('HEAD:'+$Review.Proof.reviewPath))).Text | ConvertFrom-Json
+    if ($first.workstream.id -ieq $entry.workstreamId -or $first.enrollments.workstreamId -icontains $entry.workstreamId) {
+        throw 'Additional enrollment cannot reuse a protected workstream.'
+    }
+    return $entry
+}
+
 function Get-ContinuityPrevious {
     param([string]$ContextRoot, [string]$Repository, [string]$MemberRoot)
     $paths = Get-ContinuityRecordPaths -Repository $Repository -MemberRoot $MemberRoot
     $review = Get-ContinuityLegacyReview $ContextRoot $Repository $MemberRoot
+    if ($null -ne $review -and $null -eq $review.Enrollment) {
+        $review.Enrollment = Get-ContinuityAdditionalEnrollment $ContextRoot $MemberRoot $Repository $review
+        if ($null -ne $review.Enrollment) {
+            $review.Evidence | Add-Member -NotePropertyName independentEnrollment -NotePropertyValue $review.Enrollment
+        }
+    }
     $transfer = Get-ContinuityOfflineOwnershipTransfer -ContextRoot $ContextRoot -Repository $Repository -MemberRoot $MemberRoot
     $receiptMemberRoot = $MemberRoot
     foreach ($relative in @($paths.Manifest,$paths.LegacyManifest,$paths.State,$paths.Handoff,'workstreams/active')) {
@@ -793,11 +849,19 @@ function Get-ContinuityWorkstreamRelativePath {
     return "workstreams/$bucket/$($Workstream.id).json"
 }
 
+function Write-ContinuityText {
+    param([string]$Path, [string]$Text)
+    # Git on Windows can have core.autocrlf disabled. Emit LF directly so
+    # checking the staged content never depends on machine-wide Git settings.
+    $normalized = $Text.Replace("`r`n", "`n").Replace("`r", "`n").TrimEnd([char]10)
+    [IO.File]::WriteAllText($Path, $normalized + "`n", [Text.UTF8Encoding]::new($false))
+}
+
 function Write-ContinuityJson {
     param([string]$Path, [object]$Value, [int]$Depth = 20)
     $parent = Split-Path -Parent $Path
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
-    $Value | ConvertTo-Json -Depth $Depth | Set-Content -LiteralPath $Path -Encoding UTF8
+    Write-ContinuityText -Path $Path -Text ($Value | ConvertTo-Json -Depth $Depth)
 }
 
 function Write-ContinuityState {
