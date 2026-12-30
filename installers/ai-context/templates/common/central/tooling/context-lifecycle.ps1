@@ -285,7 +285,7 @@ function Get-MembershipInfo {
     $configuredProject = [string]$Config.project
     $repoId = [string]$Config.repository
     $projectMatches = $configuredProject -ceq [string]$registry.project
-    $entry = if ($projectMatches -and $registry.repositories.Contains($repoId)) { $registry.repositories[$repoId] } else { $null }
+    $entry = if ($projectMatches -and $registry.repositories.psbase.Keys -ccontains $repoId) { $registry.repositories[$repoId] } else { $null }
     $registered = $null -ne $entry
     $issue = if (-not $projectMatches) {
         "Member project '$configuredProject' does not match central context project '$($registry.project)'."
@@ -433,6 +433,63 @@ function Read-OptionalText {
     return $null
 }
 
+function Get-ContextLinks {
+    param([string]$Root, [string]$Revision, [string]$Owner)
+
+    $id = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}'
+    if ($Owner -cnotmatch ('^' + $id + '\z')) { return $null }
+    $source = "references/context-links/$Owner.txt"
+    $invalid = [ordered]@{ source = $source; status = 'invalid'; items = @() }
+    $entry = (Invoke-Git $Root @('ls-tree','-l',$Revision,'--',$source)).Output
+    if (-not $entry) { return $null }
+    $blobPattern = '^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t' + [regex]::Escape($source) + '\z'
+    if ($entry -cnotmatch $blobPattern -or [long]$Matches[2] -gt 16384) { return $invalid }
+    # Inspect the committed blob, never a worktree link or a remote store.
+    try {
+        $text = (Invoke-ContinuityGitText -Root $Root -Arguments ('cat-file blob ' + $Matches[1])).TrimStart([char]0xFEFF)
+    } catch [System.Text.DecoderFallbackException] { return $invalid }
+    $pattern = "^(?:store/($id)/)?(?:shared|repository/($id)|component/($id)/($id))\z"
+    $members = (Get-RepositoryRegistry -ContextRoot $Root).repositories.psbase.Keys
+    $items = [System.Collections.Generic.List[object]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $paths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($line in ($text -split '\n')) {
+        $ref = $line.Trim([char[]]@(9,13,32))
+        if (-not $ref -or $ref.StartsWith('#')) { continue }
+        if ($ref -cnotmatch $pattern -or -not $seen.Add($ref) -or $items.Count -ge 64) { return $invalid }
+        $store = $Matches[1]
+        $repo = $Matches[2]
+        $componentOwner = $Matches[3]
+        $component = $Matches[4]
+        if (-not $store -and ($repo -or $componentOwner)) {
+            $member = if ($repo) { $repo } else { $componentOwner }
+            if ($members -cnotcontains $member -or $repo -ceq $Owner) { return $invalid }
+        }
+        $target = if ($repo) {
+            "handoffs/repositories/$repo.md"
+        } elseif ($component) {
+            "references/components/$componentOwner/$component.md"
+        } else { 'state/current.md' }
+        $path = if ($store) { "references/stores/$store.md" } else { $target }
+        $null = $paths.Add($path)
+        $items.Add([ordered]@{
+            ref = $ref; path = $path; target = $target
+            status = $(if ($store) { 'external' } else { 'available' })
+        })
+    }
+    if ($items.Count) {
+        $tree = (Invoke-Git $Root (@('ls-tree',$Revision,'--') + @($paths))).Output
+        $regular = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($row in ($tree -split '\n')) {
+            if ($row -cmatch '^100(?:644|755) blob [a-f0-9]+\t(.+)\z') { $null = $regular.Add($Matches[1]) }
+        }
+        foreach ($item in $items) {
+            if (-not $regular.Contains($item.path)) { $item.status = 'missing' }
+        }
+    }
+    return [ordered]@{ source = $source; status = 'valid'; items = $items.ToArray() }
+}
+
 function Write-RuntimeBundle {
     param(
         [string]$MemberRoot,
@@ -475,6 +532,8 @@ function Write-RuntimeBundle {
     }
 
     $repoId = [string]$Config.repository
+    $links = if ($Membership.registered) { Get-ContextLinks $ContextRoot $contextState.head $repoId } else { $null }
+    if ($null -ne $links) { $runtime['contextLinks'] = $links }
     $continuityRuntime = Get-ContinuityRuntime -ContextRoot $ContextRoot -Repository $repoId -MemberState $memberState -MemberRoot $MemberRoot
     $runtime['continuity'] = [ordered]@{
         mode = $continuityRuntime.mode
@@ -517,6 +576,22 @@ function Write-RuntimeBundle {
         @{ Title = 'Pending Decisions'; Path = 'state/pending-decisions.md' },
         @{ Title = 'Repository Map'; Path = 'repositories/repositories.yaml' }
     )
+
+    if ($null -ne $links) {
+        $sections.Add('')
+        $sections.Add('## Context links')
+        $sections.Add('')
+        $sections.Add('Read-only references relative to the context store.')
+        $sections.Add("Keep this repository's cursor and validation. Never follow links automatically.")
+        $sections.Add("Source $($links.source) ($($links.status))")
+        foreach ($link in $links.items) {
+            $label = $link.ref
+            if ($link.status -ne 'missing' -and $Config.context.cachePath -ceq '.ai/context/cache/project-context') {
+                $label = "[$label](../.ai/context/cache/project-context/$($link.path))"
+            }
+            $sections.Add("- $label ($($link.status)) - $($link.target)")
+        }
+    }
 
     foreach ($item in $inputs) {
         $text = Read-OptionalText -Path (Join-Path $ContextRoot $item.Path)
@@ -615,7 +690,7 @@ function Assert-CheckpointShape {
     if (@(1, 2) -notcontains [int]$Checkpoint.schemaVersion) {
         throw 'Unsupported checkpoint schemaVersion.'
     }
-    if ([string]$Checkpoint.repository -ne $ExpectedRepository) {
+    if ([string]$Checkpoint.repository -cne $ExpectedRepository) {
         throw 'Checkpoint repository does not match the active repository config.'
     }
 
@@ -805,8 +880,9 @@ function Assert-CheckpointJournalFiles {
         if ($actual -cne [string]$entry.blob) { throw 'CONTEXT_UNSYNCED: pending checkpoint files changed; preserve the journal and cache for manual recovery.' }
     }
     if ([string]::IsNullOrWhiteSpace($Revision)) {
-        $changed = (Invoke-Git -WorkingDirectory $Root -Arguments @('diff', '--name-only', 'HEAD', '-z')).Output
-        $untracked = (Invoke-Git -WorkingDirectory $Root -Arguments @('ls-files', '--others', '--exclude-standard', '-z')).Output
+        # Preserve NUL-delimited paths exactly. Git line-ending warnings go to stderr.
+        $changed = Invoke-ContinuityGitText -Root $Root -Arguments 'diff --name-only -z HEAD --'
+        $untracked = Invoke-ContinuityGitText -Root $Root -Arguments 'ls-files -z --others --exclude-standard'
         foreach ($record in @(($changed + [char]0 + $untracked).Split([char]0) | Where-Object { $_.Length -gt 0 })) {
             if (@($Journal.files.path) -cnotcontains $record) {
                 throw 'CONTEXT_UNSYNCED: unrelated dirty context files prevent checkpoint retry; all data preserved.'
@@ -1074,7 +1150,7 @@ if ($Action -eq 'checkpoint') {
     if ($null -ne $ownershipTransfer) {
         $sessionText += "`r`n`r`n# Verified offline ownership transfer`r`n`r`n" + ($ownershipTransfer | ConvertTo-Json -Depth 8)
     }
-    Set-Content -LiteralPath (Join-Path $contextRoot $sessionRelative) -Value $sessionText -Encoding UTF8
+    Write-ContinuityText -Path (Join-Path $contextRoot $sessionRelative) -Text $sessionText
 
     $continuityLines = @()
     if ($null -ne $continuityResult.Metadata) {
@@ -1123,7 +1199,7 @@ if ($Action -eq 'checkpoint') {
         ('Latest session: `' + $sessionRelative + '`')
     )
     $stateText = $stateLines -join "`r`n"
-    Set-Content -LiteralPath (Join-Path $contextRoot $stateRelative) -Value $stateText -Encoding UTF8
+    Write-ContinuityText -Path (Join-Path $contextRoot $stateRelative) -Text $stateText
 
     $handoffLines = @(
         "# Repository Handoff - $repoId",
@@ -1153,7 +1229,7 @@ if ($Action -eq 'checkpoint') {
         ('Session: `' + $sessionRelative + '`')
     )
     $handoffText = $handoffLines -join "`r`n"
-    Set-Content -LiteralPath (Join-Path $contextRoot $handoffRelative) -Value $handoffText -Encoding UTF8
+    Write-ContinuityText -Path (Join-Path $contextRoot $handoffRelative) -Text $handoffText
 
     $manifest = [ordered]@{
         schemaVersion = 1
@@ -1181,7 +1257,7 @@ if ($Action -eq 'checkpoint') {
     }
     if ($null -ne $ownershipTransfer) { $manifest['ownershipTransfer'] = $ownershipTransfer }
     if ($null -ne $legacyReview) { $manifest['legacyPreservation'] = $legacyReview.Proof }
-    $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $contextRoot $manifestRelative) -Encoding UTF8
+    Write-ContinuityJson -Path (Join-Path $contextRoot $manifestRelative) -Value $manifest -Depth 8
     foreach ($pair in @(@($stateRelative,$ownerPaths.LegacyState),@($handoffRelative,$ownerPaths.LegacyHandoff),@($manifestRelative,$ownerPaths.LegacyManifest))) {
         if($null -ne $legacyReview){continue} # Original unbound bytes remain protected, including later sibling checkpoints.
         $destination = Join-Path $contextRoot $pair[1]

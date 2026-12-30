@@ -272,6 +272,63 @@ def write_text(path: Path, text: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8"))
 
 
+def context_links(root: Path, head: str, owner: str) -> dict[str, Any] | None:
+    """Resolve one owner's references from a single Git tree, without following them."""
+    identifier = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
+    if not re.fullmatch(identifier, owner):
+        return None
+    source = f"references/context-links/{owner}.txt"
+    invalid = {"source": source, "status": "invalid", "items": []}
+    entry = run_git(root, ["ls-tree", "-l", head, "--", source]).stdout.strip()
+    if not entry:
+        return None
+    match = re.fullmatch(r"100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t" + re.escape(source), entry)
+    if not match or int(match[2]) > 16384:
+        return invalid
+    # Read a bounded, committed regular blob. Never follow a worktree symlink.
+    raw = subprocess.run(["git", "-C", str(root), "cat-file", "blob", match[1]],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return invalid
+    pattern = (rf"(?:store/({identifier})/)?(?:shared|repository/({identifier})"
+               rf"|component/({identifier})/({identifier}))")
+    members = load_repository_registry(root)["repositories"]
+    items = []
+    seen = set()
+    for line in text.split("\n"):
+        ref = line.strip(" \t\r")
+        if not ref or ref.startswith("#"):
+            continue
+        parsed = re.fullmatch(pattern, ref)
+        if not parsed or ref in seen or len(items) >= 64:
+            return invalid
+        seen.add(ref)
+        store, repo, component_owner, component = parsed.groups()
+        if not store and (repo or component_owner):
+            if (repo or component_owner) not in members or repo == owner:
+                return invalid
+        if repo:
+            target = f"handoffs/repositories/{repo}.md"
+        elif component:
+            target = f"references/components/{component_owner}/{component}.md"
+        else:
+            target = "state/current.md"
+        path = f"references/stores/{store}.md" if store else target
+        items.append({"ref": ref, "path": path, "target": target,
+                      "status": "external" if store else "available"})
+    if items:
+        paths = sorted({item["path"] for item in items})
+        tree = run_git(root, ["ls-tree", head, "--", *paths]).stdout
+        regular = {row.split("\t", 1)[1] for row in tree.splitlines()
+                   if row.startswith(("100644 blob ", "100755 blob ")) and "\t" in row}
+        for item in items:
+            if item["path"] not in regular:
+                item["status"] = "missing"
+    return {"source": source, "status": "valid", "items": items}
+
+
 def runtime_bundle(
     member_root: Path,
     context_root: Path,
@@ -309,6 +366,9 @@ def runtime_bundle(
         "membership": membership,
     }
     repo_id = str(config["repository"])
+    links = context_links(context_root, context_state["head"], repo_id) if membership["registered"] else None
+    if links is not None:
+        runtime["contextLinks"] = links
     repository_manifest = read_json_optional(context_root / f"manifests/repositories/{repo_id}.json")
     continuity_meta = repository_manifest.get("continuity") if repository_manifest and isinstance(repository_manifest.get("continuity"), dict) else None
     workstream: dict[str, Any] | None = None
@@ -341,6 +401,15 @@ def runtime_bundle(
         ("Open Questions", "state/open-questions.md"), ("Pending Decisions", "state/pending-decisions.md"),
         ("Repository Map", "repositories/repositories.yaml"),
     ]
+    if links is not None:
+        lines.extend(["", "## Context links", "", "Read-only references relative to the context store.",
+                      "Keep this repository's cursor and validation. Never follow links automatically.",
+                      f"Source {links['source']} ({links['status']})"])
+        for item in links["items"]:
+            label = item["ref"]
+            if item["status"] != "missing" and config["context"]["cachePath"] == ".ai/context/cache/project-context":
+                label = f"[{label}](../.ai/context/cache/project-context/{item['path']})"
+            lines.append(f"- {label} ({item['status']}) - {item['target']}")
     inputs.extend([
         ("Latest Repository State", f"state/repositories/{repo_id}.md"),
         ("Latest Repository Handoff", f"handoffs/repositories/{repo_id}.md"),
