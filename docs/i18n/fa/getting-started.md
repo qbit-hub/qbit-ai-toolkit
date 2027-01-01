@@ -7,7 +7,7 @@ sidebar_position: 2
 
 # شروع کار
 
-Qbit AI Toolkit در حال حاضر به‌صورت یک source repository توسعه داده می‌شود و مالک catalog دارایی‌ها، installerهای قابل استفاده مجدد، قراردادهای validation و سایت مستندات است.
+Qbit AI Toolkit در حال حاضر به‌صورت یک source repository توسعه داده می‌شود و مالک catalog دارایی‌ها، installerهای قابل استفاده مجدد، قراردادهای validation و منبع مستندات است.
 
 ## ساختار repository
 
@@ -22,46 +22,23 @@ qbit-ai-toolkit/
 ├── libraries/
 ├── templates/
 ├── docs/
-├── website/
 ├── tests/
 └── tools/
 ```
 
-`docs/` محتوای canonical مستندات را نگه می‌دارد. `website/` فقط برنامه Docusaurus برای render و deploy مستندات است.
+پوشهٔ `docs/` شامل مستندات مرجع انگلیسی، ترجمه‌های فارسی در `docs/i18n/fa/` و دارایی‌های مستندات در `docs/assets/` است.
 
 ## توسعه مستندات
 
-سایت با Docusaurus و Bun ساخته می‌شود:
+[مخزن پورتال مستندات توسعه‌دهندگان Qbit](https://github.com/qbit-hub/qbit-docs-portal) راهنماهای عمومی Toolkit را می‌سازد. در چک‌اوت پورتال، نسخهٔ منبع Toolkit را روی کامیت مورد بررسی تنظیم کنید و این دستورها را اجرا کنید:
 
 ```bash
-cd website
-bun ci
-bun run start
-```
-
-برای اجرای locale فارسی:
-
-```bash
-bun run start:fa
-```
-
-دستورهای `start` و `start:fa` فقط یک locale را در حالت توسعه اجرا می‌کنند. برای بررسی language switcher و جابه‌جایی واقعی میان فارسی و انگلیسی از آن‌ها استفاده نکنید.
-
-برای preview کامل و مشابه production که هر دو زبان را هم‌زمان سرو می‌کند:
-
-```bash
-bun run preview
-```
-
-در preview، نسخه انگلیسی در `/` و نسخه فارسی در `/fa/` در دسترس است و language switcher باید میان این دو مسیر کار کند.
-
-برای build نهایی هر دو زبان:
-
-```bash
+bun install --frozen-lockfile
 bun run build
+bun run serve
 ```
 
-سایت production برای `https://ai-toolkit.qbit.click` تنظیم شده و پس از رسیدن تغییرات مستندات یا website به branch `main` توسط GitHub Actions منتشر می‌شود.
+نسخهٔ فارسی در `/ai-toolkit/` و نسخهٔ انگلیسی در `/en/ai-toolkit/` در دسترس است.
 
 ## اعتبارسنجی repository
 

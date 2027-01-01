@@ -18,7 +18,7 @@ For most users, the documentation website is the best entry point:
 - [Agents & Skills](https://docs.qbit.click/en/ai-toolkit/agents)
 - [Engineering reference](https://docs.qbit.click/en/ai-toolkit/engineering)
 
-The repository keeps canonical Markdown under [`docs/`](docs/), Persian translations under [`website/i18n/fa/`](website/i18n/fa/), and documentation assets under [`website/static/`](website/static/). The Qbit Developer Docs Portal renders the approved documentation in both languages.
+The repository keeps canonical Markdown under [`docs/`](docs/), Persian translations under [`docs/i18n/fa/`](docs/i18n/fa/), and documentation assets under [`docs/assets/`](docs/assets/). The Qbit Developer Docs Portal renders the approved documentation in both languages.
 
 ## What this repository is
 
@@ -114,8 +114,7 @@ qbit-ai-toolkit/
 ├── libraries/                 # reusable libraries
 ├── templates/                 # reusable repository/CI/runtime templates
 ├── agent-assets/              # skills, policies, MCP and agent assets
-├── docs/                      # canonical documentation source
-├── website/                   # Persian translations and documentation assets
+├── docs/                      # canonical documentation, translations, and assets
 ├── tests/                     # repository-level tests
 └── tools/                     # validation and test runners
 ```

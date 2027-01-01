@@ -7,7 +7,7 @@ sidebar_position: 2
 
 # Getting started
 
-Qbit AI Toolkit is currently developed as a source repository. The repository owns the asset catalog, reusable installers, validation contracts, and the documentation site.
+Qbit AI Toolkit is currently developed as a source repository. The repository owns the asset catalog, reusable installers, validation contracts, and the documentation source.
 
 ## Repository layout
 
@@ -22,46 +22,23 @@ qbit-ai-toolkit/
 ├── libraries/
 ├── templates/
 ├── docs/
-├── website/
 ├── tests/
 └── tools/
 ```
 
-`docs/` contains canonical documentation. `website/` contains only the Docusaurus application used to render and deploy those documents.
+`docs/` holds the canonical English documentation, Persian translations in `docs/i18n/fa/`, and documentation images in `docs/assets/`.
 
 ## Documentation development
 
-The documentation site uses Docusaurus and Bun.
+The [Qbit Developer Docs Portal repository](https://github.com/qbit-hub/qbit-docs-portal) builds the approved Toolkit guides. Run the following in a Portal checkout with its Toolkit source revision set to the revision under review:
 
 ```bash
-cd website
-bun ci
-bun run start
-```
-
-To run the Persian locale locally:
-
-```bash
-bun run start:fa
-```
-
-`start` and `start:fa` are single-locale development workflows. Use them while editing one locale, not to validate the language switcher.
-
-To preview both English and Persian together with production-like routing:
-
-```bash
-bun run preview
-```
-
-The preview builds all configured locales and serves them from one local site. English is available at `/` and Persian at `/fa/`; use this mode when validating the locale dropdown and cross-locale navigation.
-
-Build both locales before publishing:
-
-```bash
+bun install --frozen-lockfile
 bun run build
+bun run serve
 ```
 
-The production site is configured for `https://ai-toolkit.qbit.click` and is deployed by GitHub Actions after documentation or website changes reach `main`.
+The Portal serves Persian under `/ai-toolkit/` and English under `/en/ai-toolkit/`.
 
 ## Repository validation
 

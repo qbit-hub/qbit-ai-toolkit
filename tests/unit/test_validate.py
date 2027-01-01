@@ -224,25 +224,14 @@ class ValidateUnitTests(unittest.TestCase):
         self.assertIn(".ai-bridge/README.md", names)
         self.assertIn("source.txt", names)
 
-    def test_all_files_excludes_generated_website_test_artifacts(self) -> None:
-        write_text(self.root / "website" / "test-results" / ".last-run.json", "{}")
-        write_text(self.root / "website" / "playwright-report" / "index.html", "generated")
-        write_text(self.root / "website" / "coverage" / "coverage.json", "{}")
-        write_text(self.root / "website" / "docs" / "source.md", "source\n")
-        names = {path.relative_to(self.root).as_posix() for path in validate.all_files()}
-        self.assertNotIn("website/test-results/.last-run.json", names)
-        self.assertNotIn("website/playwright-report/index.html", names)
-        self.assertNotIn("website/coverage/coverage.json", names)
-        self.assertIn("website/docs/source.md", names)
-
     def test_unresolved_placeholder_boundaries(self) -> None:
         write_text(self.root / "installers" / "codex-ai-tooling" / "templates" / "common" / "file.txt", "{{" + "PROJECT" + "}}\n")
-        write_text(self.root / "website" / "i18n" / "fa" / "docusaurus-plugin-content-docs" / "current" / "asset-contract.md", "`{{" + "PROJECT" + "}}`\n")
+        write_text(self.root / "docs" / "i18n" / "fa" / "asset-contract.md", "`{{" + "PROJECT" + "}}`\n")
         write_text(self.root / "ordinary.txt", "{{" + "PROJECT" + "}}\n")
         validate.validate_content_hygiene()
         self.assertTrue(any("ordinary.txt" in item for item in validate.errors))
         self.assertFalse(any("templates/common/file.txt" in item for item in validate.errors))
-        self.assertFalse(any("website/i18n/fa" in item for item in validate.errors))
+        self.assertFalse(any("docs/i18n/fa" in item for item in validate.errors))
 
     def test_forbidden_absolute_path_detection(self) -> None:
         forbidden = "D:\\Projects\\" + "Q" + "bit" + "\\repo\n"
@@ -255,11 +244,9 @@ class ValidateUnitTests(unittest.TestCase):
         write_text(self.root / "docs" / "ai-tools" / "codexpro" / "windows-setup.md", forbidden)
         write_text(
             self.root
-            / "website"
+            / "docs"
             / "i18n"
             / "fa"
-            / "docusaurus-plugin-content-docs"
-            / "current"
             / "ai-tools"
             / "codexpro"
             / "windows-setup.md",
@@ -295,10 +282,8 @@ class ValidateUnitTests(unittest.TestCase):
         validate.validate_content_hygiene()
         self.assertFalse(any("icon.ico" in item for item in validate.errors), validate.errors)
 
-    def test_website_generated_and_vendor_trees_are_excluded(self) -> None:
-        write_text(self.root / "website" / "node_modules" / "dependency.json", "{invalid\r\n")
-        write_text(self.root / "website" / ".docusaurus" / "generated.json", "{invalid")
-        write_text(self.root / "website" / "build" / "index.html", "no-final-newline")
+    def test_vendor_tree_is_excluded(self) -> None:
+        write_text(self.root / "node_modules" / "dependency.json", "{invalid\r\n")
         validate.parse_json_files()
         validate.validate_content_hygiene()
         self.assertEqual([], validate.errors)

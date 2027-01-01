@@ -7,7 +7,7 @@ const exists = (path) => existsSync(new URL(path, repo));
 const read = (path) => readFileSync(new URL(path, repo), 'utf8');
 
 const en = 'docs/prompt-engineering';
-const fa = 'website/i18n/fa/docusaurus-plugin-content-docs/current/prompt-engineering';
+const fa = 'docs/i18n/fa/prompt-engineering';
 
 test('preserves the bilingual prompt-engineering guides', () => {
   for (const id of ['multimodal-prompting', 'code-prompting']) {

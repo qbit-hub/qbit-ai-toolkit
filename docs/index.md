@@ -28,7 +28,7 @@ The installer exposes the lifecycle operations `plan`, `install`, `update`, `rep
 
 This documentation is part of the repository's versioned source of truth. Architecture, contracts, operational behavior, and compatibility rules should be documented before implementation changes are considered complete.
 
-The documentation site is built with Docusaurus from the canonical Markdown under `docs/`. The Docusaurus application itself lives under `website/` and does not own the documentation content.
+The [Qbit Developer Docs Portal repository](https://github.com/qbit-hub/qbit-docs-portal) builds the approved Toolkit docs from this repository's English Markdown, Persian translations, and documentation assets.
 
 ## Documentation domains
 

@@ -42,7 +42,7 @@ CONTEXT7_TOOLS = ["resolve-library-id", "query-docs"]
 ALLOW_ABSOLUTE_EXAMPLES = {"D:\\Projects\\Example\\Backend", "/projects/example/backend"}
 ABSOLUTE_PATH_DOCUMENTATION_PREFIXES = (
     "docs/ai-tools/codexpro/",
-    "website/i18n/fa/docusaurus-plugin-content-docs/current/ai-tools/codexpro/",
+    "docs/i18n/fa/ai-tools/codexpro/",
 )
 AI_INDEX_ENTRY = "100644 a748023e65eac08492156379097aadfdde8ea686 0\t.gitignore"
 AI_GLOBAL_KEYS = {
@@ -185,7 +185,6 @@ def all_files() -> list[Path]:
             name
             for name in dirs
             if name not in excluded_dirs
-            and not (relative_dir == Path("website") and name in {"build", ".cache-loader", ".bun-tmp", "playwright-report", "test-results", "coverage"})
             and not (relative_dir == Path(".ai/context") and name == "cache")
         ]
         for filename in filenames:
@@ -295,7 +294,7 @@ def validate_content_hygiene() -> None:
             if ABS_PATH.search(cleaned):
                 error(f"Forbidden absolute path found: {name}")
         if PLACEHOLDER.search(text):
-            if not ("/templates/" in name or name in {"installers/codex-ai-tooling/README.md", "docs/asset-contract.md", "website/i18n/fa/docusaurus-plugin-content-docs/current/asset-contract.md", "installers/codex-ai-tooling/install.sh"}):
+            if not ("/templates/" in name or name in {"installers/codex-ai-tooling/README.md", "docs/asset-contract.md", "docs/i18n/fa/asset-contract.md", "installers/codex-ai-tooling/install.sh"}):
                 error(f"Unresolved placeholder outside template documentation: {name}")
 
 
