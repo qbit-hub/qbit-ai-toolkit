@@ -2,9 +2,15 @@
 param([string]$FixtureRoot=(Join-Path ([IO.Path]::GetTempPath()) 'qbit-worktree-receipts'),[ValidateSet('Proposed','TerminalContributor')][string]$LegacyKind='Proposed')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+function Get-TestFileHash {
+  param([Parameter(Mandatory=$true)][string]$LiteralPath,[ValidateSet('SHA256')][string]$Algorithm='SHA256')
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return [pscustomobject]@{Hash=([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($LiteralPath)))).Replace('-','').ToUpperInvariant()} }
+  finally { $sha.Dispose() }
+}
 $installerRoot=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $toolkitRoot=(Resolve-Path (Join-Path $installerRoot '../..')).Path
-$hostExe=(Get-Command powershell.exe -ErrorAction Stop).Source
+$hostExe=(Get-Process -Id $PID -ErrorAction Stop).Path
 $runRoot=Join-Path ([IO.Path]::GetFullPath($FixtureRoot)) ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $runRoot|Out-Null
 $started=[DateTimeOffset]::UtcNow;$passed=0;$failed=0;$exitCode=0
@@ -37,7 +43,7 @@ function Payload([string]$Root,[string]$Id,[string]$Scope,[bool]$Terminal=$false
 }
 function Publish([string]$Root,[string]$Id,[string]$Scope,[bool]$Terminal=$false){$r=Gate $Root 'Start';Assert ($r.Code -eq 0) $r.Text;Payload $Root $Id $Scope $Terminal;$r=Gate $Root 'Checkpoint';Assert ($r.Code -eq 0) $r.Text;$r=Gate $Root 'Verify';Assert ($r.Code -eq 0) $r.Text}
 function Manifest([string]$Root){$rt=Runtime $Root;return Get-Content -LiteralPath (Join-Path (Cache $Root) ([string]$rt.continuity.receiptPaths.manifest)) -Raw -Encoding UTF8|ConvertFrom-Json}
-function SourceReceipt([string]$Root){$paths=@((Git $Root @('-c','core.quotePath=false','ls-files','--cached','--others','--exclude-standard')) -split "`r?`n"|Where-Object {$_});$paths+=@('.ai-bridge/context-checkpoint.json','.ai-bridge/context-checkpoint-pending.json','.ai-bridge/context-checkpoint-pending.json.previous');$values=[ordered]@{};foreach($p in @($paths|Sort-Object -Unique)){$f=Join-Path $Root $p;$values[$p]=if(Test-Path -LiteralPath $f -PathType Leaf){(Get-FileHash -LiteralPath $f).Hash}else{'ABSENT'}};return ($values|ConvertTo-Json -Compress)}
+function SourceReceipt([string]$Root){$paths=@((Git $Root @('-c','core.quotePath=false','ls-files','--cached','--others','--exclude-standard')) -split "`r?`n"|Where-Object {$_});$paths+=@('.ai-bridge/context-checkpoint.json','.ai-bridge/context-checkpoint-pending.json','.ai-bridge/context-checkpoint-pending.json.previous');$values=[ordered]@{};foreach($p in @($paths|Sort-Object -Unique)){$f=Join-Path $Root $p;$values[$p]=if(Test-Path -LiteralPath $f -PathType Leaf){(Get-TestFileHash -LiteralPath $f).Hash}else{'ABSENT'}};return ($values|ConvertTo-Json -Compress)}
 try{
   $bare=Join-Path $runRoot 'context.git';New-Item -ItemType Directory -Force -Path $bare|Out-Null;Git $bare @('init','--bare','-q','--initial-branch=main')|Out-Null
   $central=Join-Path $runRoot 'central';InitRepo $central;$install=Join-Path $installerRoot 'install.ps1'
@@ -69,13 +75,13 @@ try{
   Git $central @('add','--all')|Out-Null;Git $central @('commit','-q','-m','historical unbound proposed records')|Out-Null;Git $central @('push','-q','origin','main')|Out-Null
   $base=Git $central @('rev-parse','HEAD');$protected=@($legacyPaths|ForEach-Object {[pscustomobject]@{path=$_;blob=(Git $central @('rev-parse',($base+':'+$_)))}})
   $oldBlob=Git $central @('rev-parse',($base+':'+$wsPath))
-  $protectedRaw=@{};foreach($path in @($legacyPaths)+@($wsPath)){$protectedRaw[$path]=(Get-FileHash -LiteralPath (Join-Path $central $path)).Hash}
+  $protectedRaw=@{};foreach($path in @($legacyPaths)+@($wsPath)){$protectedRaw[$path]=(Get-TestFileHash -LiteralPath (Join-Path $central $path)).Hash}
   $disposition=if($LegacyKind -eq 'TerminalContributor'){'historical-contributor-superseded'}else{'preserved-unbound-proposed'}
   $expectedLegacyStatus=[string]$old.status;$expectedLegacyItemStatus=[string]$old.items[0].status
   $recordRelative='references/continuity-reconciliations/same-member.json';$recordPath=Join-Path $central $recordRelative
   $review=[ordered]@{schemaVersion=1;kind='independent-root-enrollment';project='isolation';repository='same-member';contextRemote=$bare;baseCommit=$base;review=@{decision='preserve-unbound-and-enroll-independent-roots';authority='Explicit fixture owner review';provenance=@('Fixture user decision to enroll A and B independently; historical owner stays unknown.')};legacy=$protected;workstream=@{id='LEGACY';sourceCommit=$base;path=$wsPath;blob=$oldBlob;disposition=$disposition};enrollments=@(@{memberWorktree=$a;worktreeId=(ExpectedId $a);scope='enrolled-a';workstreamId='NEW-A'},@{memberWorktree=$b;worktreeId=(ExpectedId $b);scope='enrolled-b';workstreamId='NEW-B'})}
   function CentralPublish([string]$Message){Git $central @('add','--all')|Out-Null;Git $central @('commit','-q','-m',$Message)|Out-Null;Git $central @('push','-q','origin','main')|Out-Null}
-  function ProtectedUnchanged([string]$Root){foreach($entry in $protected){Assert ((Git (Cache $Root) @('rev-parse',('HEAD:'+$entry.path))) -ceq $entry.blob) ('Legacy bytes lost: '+$entry.path)};Assert ((Git (Cache $Root) @('rev-parse',('HEAD:'+$wsPath))) -ceq $oldBlob) 'Original Workstream changed';foreach($path in @($legacyPaths)+@($wsPath)){Assert ((Get-FileHash -LiteralPath (Join-Path (Cache $Root) $path)).Hash -ceq $protectedRaw[$path]) ('Original raw legacy bytes changed: '+$path)}}
+  function ProtectedUnchanged([string]$Root){foreach($entry in $protected){Assert ((Git (Cache $Root) @('rev-parse',('HEAD:'+$entry.path))) -ceq $entry.blob) ('Legacy bytes lost: '+$entry.path)};Assert ((Git (Cache $Root) @('rev-parse',('HEAD:'+$wsPath))) -ceq $oldBlob) 'Original Workstream changed';foreach($path in @($legacyPaths)+@($wsPath)){Assert ((Get-TestFileHash -LiteralPath (Join-Path (Cache $Root) $path)).Hash -ceq $protectedRaw[$path]) ('Original raw legacy bytes changed: '+$path)}}
   Case 'unreviewed original root still fails without source or remote mutation' {
     $before=SourceReceipt $a;$remote=Git $bare @('rev-parse','main');$r=Gate $a 'Start';Assert ($r.Code -eq 3) 'Unbound legacy silently admitted';Assert ((SourceReceipt $a) -ceq $before -and (Git $bare @('rev-parse','main')) -ceq $remote) 'Rejected enrollment changed source or remote'
   }
@@ -93,6 +99,32 @@ try{
     Assert ([IO.File]::ReadAllText((Join-Path $a '.ai-bridge/context-runtime.md')).Contains([string]$old.cursor.nextAction)) 'Runtime hid preserved intent'
     $r=Gate $a 'Verify';Assert ($r.Code -eq 3) 'Enrollment fabricated published receipt'
     $r=Gate $c 'Start';Assert ($r.Code -eq 3) 'Unlisted sibling admitted'
+  }
+  $idC=ExpectedId $c
+  $extraPath="references/continuity-enrollments/same-member/$idC.json"
+  $extra=[ordered]@{schemaVersion=1;decision='preserve-legacy-enroll-new-root';authority='Fixture review';repository='same-member';reviewBlob=$reviewBlob;memberWorktree=$c;worktreeId=$idC;scope="enroll-$idC";workstreamId="rollout-$idC"}
+  Case 'local-only supplemental review cannot grant new ownership' {
+    $localPath=Join-Path (Cache $c) $extraPath
+    WriteUtf8 $localPath ($extra|ConvertTo-Json)
+    $r=Gate $c 'Start'
+    Assert ($r.Code -eq 3) 'Local supplemental review admitted a sibling'
+    Remove-Item -LiteralPath $localPath
+  }
+  Case 'additional review preserves historical authority and requires its own first scope' {
+    WriteUtf8 (Join-Path $central $extraPath) ($extra|ConvertTo-Json)
+    CentralPublish 'independently enroll C'
+    $r=Gate $c 'Start'
+    Assert ($r.Code -eq 0) $r.Text
+    $rt=Runtime $c
+    Assert ($rt.continuity.receiptSource -eq 'reviewed-independent-root' -and $rt.continuity.legacyEvidence.independentEnrollment.worktreeId -ceq $idC) 'Wrong additional root'
+    $r=Gate $c 'Verify'
+    Assert ($r.Code -eq 3) 'Additional review substituted for a receipt'
+    Payload $c 'NEW-A' 'enrolled-a'
+    $r=Gate $c 'Checkpoint'
+    Assert ($r.Code -eq 3) 'Additional enrollment accepted another root scope'
+    Publish $c $extra.workstreamId $extra.scope
+    ProtectedUnchanged $c
+    Assert ((Manifest $c).legacyPreservation.reviewBlob -ceq $reviewBlob) 'Lost original review'
   }
   Case 'wrong first scope snapshot and old global ID cannot consume enrollment' {
     foreach($mode in @('wrong-scope','snapshot','old-global')) {
@@ -147,16 +179,25 @@ try{
   Case 'old global ID remains unavailable after genuine enrollment publication' {
     Payload $a 'LEGACY' 'old-takeover';$before=SourceReceipt $a;$remote=Git $bare @('rev-parse','main');$r=Gate $a 'Checkpoint';Assert ($r.Code -eq 3 -and (SourceReceipt $a) -ceq $before -and (Git $bare @('rev-parse','main')) -ceq $remote) 'Unknown global owner was rebound'
   }
+  Case 'replacing the additional review prevents resumption' {
+    Git $central @('pull','--ff-only','origin','main')|Out-Null
+    $extra.authority='Replaced review'
+    WriteUtf8 (Join-Path $central $extraPath) ($extra|ConvertTo-Json)
+    CentralPublish 'replace the secondary approval'
+    $r=Gate $c 'Start'
+    Assert ($r.Code -eq 3) 'Replaced enrollment admitted'
+    ProtectedUnchanged $c
+  }
   Case 'shared validator source and installed gate remain exact' {
     $source=[IO.File]::ReadAllText((Join-Path $installerRoot 'templates/common/central/tooling/context-continuity.ps1'));$gate=[IO.File]::ReadAllText((Join-Path $installerRoot 'templates/common/member/context-sync-gate.ps1'))
     $pattern='(?s)# The same validator.*?# End shared reviewed legacy validator\.'
     Assert ([regex]::Match($source,$pattern).Value -ceq [regex]::Match($gate,$pattern).Value) 'Engine and native independent validator drifted'
     $r=Run $install @('-Operation','verify','-Target',$a,'-Format','json');Assert ($r.Code -eq 0) $r.Text
-    $r=Run $install @('-Operation','plan','-Target',$a,'-Format','json');Assert ($r.Code -eq 0 -and @(($r.Text|ConvertFrom-Json).actions).Count -eq 0) 'Installed corrected1.2.9 is not idempotent'
+    $r=Run $install @('-Operation','plan','-Target',$a,'-Format','json');Assert ($r.Code -eq 0 -and @(($r.Text|ConvertFrom-Json).actions).Count -eq 0) 'Installed 1.3.0 is not idempotent'
   }
 }catch{$failed=1;$exitCode=1;$results.Add([pscustomobject]@{name='failure';result='FAIL';detail=$_.Exception.Message});Write-Output ('FAIL '+$_.Exception.Message)}
 finally{
-  $hashes=@();foreach($relative in @('templates/common/member/context-sync-gate.ps1','templates/common/central/tooling/context-lifecycle.ps1','templates/common/central/tooling/context-continuity.ps1','tests/integration/test-reviewed-legacy-enrollment.ps1')){$hashes += [ordered]@{path=$relative;sha256=(Get-FileHash -LiteralPath (Join-Path $installerRoot $relative)).Hash}}
+  $hashes=@();foreach($relative in @('templates/common/member/context-sync-gate.ps1','templates/common/central/tooling/context-lifecycle.ps1','templates/common/central/tooling/context-continuity.ps1','tests/integration/test-reviewed-legacy-enrollment.ps1')){$hashes += [ordered]@{path=$relative;sha256=(Get-TestFileHash -LiteralPath (Join-Path $installerRoot $relative)).Hash}}
   $summary=[ordered]@{suite='reviewed-legacy-enrollment';startUtc=$started.ToString('o');endUtc=[DateTimeOffset]::UtcNow.ToString('o');powershell=$PSVersionTable.PSVersion.ToString();gitVersion=(& git.exe --version);sourceHead=(Git $toolkitRoot @('rev-parse','HEAD'));sourceBranch=(Git $toolkitRoot @('branch','--show-current'));sourceHashes=$hashes;passed=$passed;failed=$failed;executed=($passed+$failed);skipped=0;exitCode=$exitCode;fixtureRoot=$runRoot;results=@($results.ToArray())}
   WriteUtf8 (Join-Path $runRoot 'results.json') ($summary|ConvertTo-Json -Depth 15);Write-Output ('REVIEWED_LEGACY executed='+($passed+$failed)+' passed='+$passed+' failed='+$failed+' skipped=0 exit='+$exitCode+' evidence='+$runRoot)
 }

@@ -538,13 +538,17 @@ def verify(root: Path) -> dict[str, Any]:
     if state is None:
         raise InstallerError("AI Context ownership state is missing.", 5)
     errors: list[str] = []
+    owns_strict_module = any(
+        item["path"] in {".ai/context/context_strict.py", "tooling/context_strict.py"}
+        for item in state["managedFiles"]
+    )
     for item in state["managedFiles"]:
         path = safe_path(root, item["path"])
         if not path.is_file():
             errors.append(f"Missing managed file: {item['path']}")
         elif file_hash(path) != item["sha256"]:
             errors.append(f"Managed file hash mismatch: {item['path']}")
-        elif os.name != "nt" and state["installerVersion"] == "1.3.0" and executable(item["path"]) and path.stat().st_mode & 0o111 != 0o111:
+        elif os.name != "nt" and owns_strict_module and executable(item["path"]) and path.stat().st_mode & 0o111 != 0o111:
             errors.append(f"Managed executable mode mismatch: {item['path']}")
     for item in state["managedBlocks"]:
         path = safe_path(root, item["path"])
@@ -667,11 +671,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     ns = build_parser().parse_args()
     try:
-        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8-sig"))
-        version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
-        if (manifest.get("id") != INSTALLER_ID or manifest.get("version") != INSTALLER_VERSION
-                or version != INSTALLER_VERSION or not re.fullmatch(r"\d+\.\d+\.\d+", version)):
-            raise InstallerError("Invalid installer manifest/VERSION identity or version mismatch.", 2)
+        if ns.operation in {"plan", "install", "update"}:
+            manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8-sig"))
+            version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
+            if (manifest.get("id") != INSTALLER_ID or manifest.get("version") != INSTALLER_VERSION
+                    or version != INSTALLER_VERSION or not re.fullmatch(r"\d+\.\d+\.\d+", version)):
+                raise InstallerError("Invalid installer manifest/VERSION identity or version mismatch.", 2)
         root = canonical_target(ns.target)
         state = read_state(root)
         if ns.operation == "verify":

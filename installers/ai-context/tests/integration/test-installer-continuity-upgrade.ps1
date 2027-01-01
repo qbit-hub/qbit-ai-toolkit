@@ -3,7 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $InstallerRoot=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $Installer=Join-Path $InstallerRoot 'install.ps1'
-$HostPath=(Get-Command powershell.exe -ErrorAction Stop).Source
+$HostPath=(Get-Process -Id $PID -ErrorAction Stop).Path
 $TempRoot=Join-Path ([IO.Path]::GetTempPath()) ('context-upgrade-'+[Guid]::NewGuid().ToString('N'))
 $Passed=0;$Failed=0
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
@@ -124,10 +124,28 @@ try{
     WriteUtf8 (Join-Path $copy 'VERSION') "9.9.9`n"
     $repo=NewRepo 'invalid-version-target'
     $before=Fixture-Git $repo @('status','--porcelain','--untracked-files=all')
-    $bad=Run @('-Operation','install','-Mode','member','-Target',$repo,'-ProjectId','demo','-RepositoryId','demo-member','-ContextRemote','https://github.com/example/demo-ai-context.git') (Join-Path $copy 'install.ps1')
-    Assert ($bad.Code -ne 0) 'mismatched installer VERSION was accepted'
+    $badInstaller=Join-Path $copy 'install.ps1'
+    $arguments=@('-Mode','member','-Target',$repo,'-ProjectId','demo','-RepositoryId','demo-member','-ContextRemote','https://github.com/example/demo-ai-context.git')
+    $bad=Run (@('-Operation','install')+$arguments) $badInstaller
+    Assert ($bad.Code -ne 0) 'mismatched installer VERSION was accepted for install'
+    $badPlan=Run (@('-Operation','plan')+$arguments) $badInstaller
+    Assert ($badPlan.Code -ne 0) 'mismatched installer VERSION was accepted for plan'
     Assert (-not(Test-Path (Join-Path $repo '.qbit/toolkit/installed/ai-context.json'))) 'invalid version wrote ownership state'
     Assert ((Fixture-Git $repo @('status','--porcelain','--untracked-files=all')) -eq $before) 'invalid version mutated target'
+    $installed=NewRepo 'state-driven-invalid-package-operations'
+    $goodInstall=InstallMember $installed
+    Assert ($goodInstall.Code -eq 0) 'valid package setup for state-driven operations failed'
+    $statePath=Join-Path $installed '.qbit/toolkit/installed/ai-context.json'
+    $stateHash=ShaFile $statePath
+    $verify=Run @('-Operation','verify','-Target',$installed) $badInstaller
+    Assert ($verify.Code -eq 0 -and $verify.Json.success) 'invalid package manifest blocked state-driven verify'
+    Assert ((ShaFile $statePath) -eq $stateHash) 'state-driven verify rewrote ownership state'
+    $uninstall=Run @('-Operation','uninstall','-Target',$installed) $badInstaller
+    Assert ($uninstall.Code -eq 0 -and $uninstall.Json.success) 'invalid package manifest blocked state-driven uninstall'
+    Assert (-not(Test-Path -LiteralPath $statePath)) 'state-driven uninstall did not remove ownership state'
+    Assert (-not(Test-Path -LiteralPath (Join-Path $installed '.ai/context/context.ps1'))) 'state-driven uninstall retained managed launcher'
+    Assert ((Get-Content -LiteralPath (Join-Path $installed 'AGENTS.md') -Raw).Contains('retain this prefix')) 'state-driven uninstall removed project-owned AGENTS content'
+    Assert (Test-Path -LiteralPath (Join-Path $installed 'source.txt')) 'state-driven uninstall removed project source'
   }
   Test 'malformed installer manifest fails before target mutation' {
     $copy=Join-Path $TempRoot 'invalid-manifest-installer'

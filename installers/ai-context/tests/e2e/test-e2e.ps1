@@ -158,7 +158,7 @@ try{
   }
   & git -C $Central pull --ff-only -q origin main
   Assert ($LASTEXITCODE -eq 0) 'remote drift fixture local writer pull failed'
-  & git -C $Central commit --allow-empty -q -m 'advance central independently'
+  & git -C $Central -c user.name='AI Context E2E' -c user.email='ai-context-e2e@example.invalid' commit --allow-empty -q -m 'advance central independently'
   Assert ($LASTEXITCODE -eq 0) 'remote drift fixture commit failed'
   & git -C $Central push -q origin main
   Assert ($LASTEXITCODE -eq 0) 'remote drift fixture push failed'
@@ -168,5 +168,6 @@ try{
     $DeniedStaleExit=$LASTEXITCODE
   } finally { $ErrorActionPreference=$PreviousErrorActionPreference }
   Assert ($DeniedStaleExit -eq 3) 'sync gate incorrectly accepted stale cache'
-  Write-Host "PASS installed E2E scenario: assertions=$Assertions failed=0 skipped=0; Snapshot/Tracked/independent recovery/source drift/repair/real hook invocation"
+  $hookSummary=if($HookSource){'project-hook=invoked'}else{'project-hook=not-requested'}
+  Write-Host "PASS installed E2E scenario: assertions=$Assertions failed=0 skipped=0; Snapshot/Tracked/independent recovery/source drift/repair/$hookSummary"
 } finally {Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue}

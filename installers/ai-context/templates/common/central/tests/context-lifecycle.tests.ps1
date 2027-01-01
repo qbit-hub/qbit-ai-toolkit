@@ -326,7 +326,9 @@ $tests += @{ Name = 'dirty cache refuses automatic origin migration'; Run = {
 
         $result = Invoke-LauncherAllowFailure -Env $env -Action 'start'
         Assert-True -Condition ($result.ExitCode -ne 0) -Message 'Dirty context cache must refuse automatic origin migration.'
-        Assert-True -Condition ($result.Output -like '*automatic origin migration was refused*') -Message 'Dirty origin migration failure should be explicit.'
+        # PowerShell 7 can wrap errors with a vertical-bar continuation prefix.
+        $message = ($result.Output -replace '(?m)^\s*\|\s*', '') -replace '\s+', ' '
+        Assert-True -Condition ($message -like '*automatic origin migration was refused*') -Message 'Dirty origin migration failure should be explicit.'
         $actualRemote = Invoke-Git -Root $env.Cache -Arguments @('remote', 'get-url', 'origin')
         Assert-True -Condition ([System.IO.Path]::GetFullPath($actualRemote).TrimEnd([char[]]@(92,47)) -eq [System.IO.Path]::GetFullPath($env.ContextBare).TrimEnd([char[]]@(92,47))) -Message 'Dirty migration refusal must preserve the previous origin.'
     } finally { Remove-Item -LiteralPath $env.Base -Recurse -Force -ErrorAction SilentlyContinue }

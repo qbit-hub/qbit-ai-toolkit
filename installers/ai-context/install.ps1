@@ -22,7 +22,7 @@ $ErrorActionPreference='Stop'
 $ExitCode=0
 $Result=$null
 try {
-  Assert-AiContextRelease
+  if ($Operation -in @('plan','install','update')) { Assert-AiContextRelease }
   $Root=Resolve-AiContextTarget $Target
   $State=Get-State $Root
 

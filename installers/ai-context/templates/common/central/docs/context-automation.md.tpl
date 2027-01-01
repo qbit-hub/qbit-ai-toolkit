@@ -1,6 +1,46 @@
 # AI Context Automation
 
-Member repositories run the repository-owned launcher for the active host automatically before substantive Codex work: `.ai/context/context.ps1 start` on Windows or `bash .ai/context/context.sh start` on Linux/macOS. The launcher ensures the central context cache exists, verifies its configured origin/branch, safely refreshes a clean cache, and generates `.ai-bridge/context-runtime.md` plus JSON runtime evidence.
+Agents start the repository-owned launcher before substantive work with `.ai/context/context.ps1 start` on Windows or `bash .ai/context/context.sh start` on Linux/macOS. The launcher checks the configured origin and branch, refreshes a clean cache and generates `.ai-bridge/context-runtime.md` and JSON runtime evidence. Agent integrations are optional. Automatic invocation depends on the client honoring the repository instructions or an approved hook.
+
+## Context ownership and links
+
+The store can serve one repository, a monorepo or several registered repositories.
+Each member writes only its own continuation. Keep team-wide material in project
+records. A team needing separate read permissions should use separate private
+stores because Git readers can access all records in a shared store.
+
+To publish navigation for a registered owner, commit an optional UTF-8 file
+`references/context-links/<owner>.txt` on the configured context branch.
+For example, the owner `calendar` could use the following lines.
+
+```text
+shared
+repository/editor
+component/calendar/web
+component/calendar/worker
+store/platform/shared
+store/platform/repository/catalog
+```
+
+- `shared` points to `state/current.md` in this store.
+- `repository/<id>` points to `handoffs/repositories/<id>.md` for another registered member. It is an overview. Resume a specific worktree using that member's own launcher. The POSIX runtime can also link to one committed scoped handoff with a corresponding manifest when no repository summary exists. Multiple scoped handoffs leave the link unresolved.
+- `component/<id>/<name>` points to a team-maintained page at `references/components/<id>/<name>.md`. A monorepo keeps one repository identity and can name any number of component pages.
+- Prefix any reference with `store/<alias>/` to use a separate context store. Maintain a local locator page at `references/stores/<alias>.md` with the destination project, safe repository address and branch. The link opens that page. Consult the indicated target path separately with proper access. Never put credentials in the locator.
+
+IDs start with an ASCII letter or digit and use at most 100 letters, digits,
+dots, underscores or hyphens. Names are case sensitive. Use one reference per
+line, up to 64 distinct references and 16 KiB per owner. Blank lines and lines
+beginning with `#` are ignored. These files are project-owned and survive updates
+and removal. A store without a link file retains the previous runtime format.
+
+The runtime reports `contextLinks` in JSON and navigation in Markdown. It reads
+only the owner's committed list and checks regular-file entries in the same Git
+tree. `available` means a local target exists. `external` means a locator exists,
+with no check of remote availability. `missing` indicates an absent or non-file
+entry. Invalid lists produce `invalid` and no links. Links are one hop. They do
+not clone another store, read target bodies, load another cursor, publish data
+to another member or confer authority. Project-level sections already shared
+by the store retain their normal behavior.
 
 ## Continuity v2
 

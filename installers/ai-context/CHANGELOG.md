@@ -1,14 +1,24 @@
 # Changelog
 
-## 1.3.0 (prepared, not published)
+## Unreleased
 
-- Add native POSIX strict online Start/Status/Verify/Checkpoint with Python 3.10+, live canonical remote/branch SHA, actual Git root identity, fingerprint-v2 and 120-minute nonfuture evidence checks. Status is read-only health; Verify requires exact current-source milestone publication.
-- Publish Worktree-scoped Manifest/state/handoff, a new Session, byte-exact SHA-256-bound payload, Workstream and immutable validation rows in one commit. Preserve historical repository summaries, unknown-owner Workstreams and sibling receipts. Validate the existing Windows reviewed independent-root-enrollment contract without transferring legacy ownership.
-- Reconstruct exact interrupted operations under OS-released cache locks and atomic ignored journals. Reject source/payload races, forged or incomplete journals, Session reuse, foreign owners, unrelated dirty files and divergent writers; preserve both histories without force-push, reset or rebase.
-- Both installers manage/hash/repair/remove the shared Python module; POSIX installation and verification enforce launcher executable modes. Preserve the legacy engine/offline portability contract for installed 1.2.9 consumers, covered using a frozen original launcher fixture.
-- Add Windows-produced contract evidence, installed real-Git positive/negative/recovery tests, Bash install → Start → schema-v2 Checkpoint → Verify E2E and foreign-owner rejection. Gate native Ubuntu/macOS in CI. Independent Windows host and native CI acceptance remain separate from local fixture validation; no canonical publication or rollout is claimed.
+- Add POSIX strict online Start, Status, Verify and Checkpoint with owning worktree receipts, publication attestation and retry protection.
+- Preserve standalone links and the Windows gate used by released installations.
 
-## 1.2.9 (prepared, not published)
+## 1.3.0
+
+- Add optional, project-owned links between repository records, shared context, monorepo components and external store locators.
+- Keep existing stores compatible without a link file. Resolve references from the committed tree without importing peer content or changing the owning cursor.
+- Match Windows repository ownership exactly and preserve Git path boundaries when line-ending warnings occur. Write generated continuity records as UTF-8 with LF.
+- Support independent Windows roots approved after a legacy enrollment review while preserving protected records. Keep existing POSIX enrollment limitations.
+- Package standalone installation guidance and cross-platform regression tests. No changes to the member configuration or checkpoint schema.
+
+## 1.2.9 Windows Stable
+
+- Certify the Windows-first release on Windows PowerShell 5.1 and PowerShell 7.7.1. Preserve existing Linux and macOS support and defer native Strict POSIX certification.
+- Preserve historical JSON bytes while decoding BOM-prefixed published manifests, validation ledgers and Workstreams.
+- Run the strict sync gate under the invoking Windows host, contain its lifecycle process tree, and bind checkpoint recovery and verification to the owning Worktree.
+- Keep package identity checks for plan, install and update. Verify and uninstall continue to use installed ownership state.
 
 - Isolate Windows current receipts by repository and normalized Worktree root; retain repository summaries for compatibility, preserve sibling cursors and bind global Workstream ownership to the publishing Worktree. Refuse ambiguous legacy mapping, missing scoped receipts and unsafe sibling takeovers; preserve append-only validation and exact journal replay across sibling publications.
 - Add actual installed linked-Worktree isolation and published-provenance negative fixtures with byte-preservation checks; project hook and premerge consumers select independently derived scoped receipt paths. Native POSIX strict/isolation parity remains unverified.

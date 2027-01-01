@@ -2,23 +2,23 @@
 
 Qbit AI Toolkit is the canonical, versioned source for reusable AI-development tooling in the Qbit ecosystem. It contains installers, schemas, templates, prompts, libraries, agent assets, policies, documentation, and validation tooling that can be consumed by Qbit products and other compatible repositories.
 
-> **Documentation website:** [ai-toolkit.qbit.click](https://ai-toolkit.qbit.click)<br/>
-> **Persian documentation:** [ai-toolkit.qbit.click/fa/](https://ai-toolkit.qbit.click/fa/)
+> **Documentation website:** [Qbit Developer Docs Portal](https://docs.qbit.click/en/ai-toolkit/)<br/>
+> **Persian documentation:** [Qbit Developer Docs Portal](https://docs.qbit.click/ai-toolkit/)
 
 ## Start here
 
 For most users, the documentation website is the best entry point:
 
-- [Qbit AI Toolkit overview](https://ai-toolkit.qbit.click/overview)
-- [AI Tools](https://ai-toolkit.qbit.click/ai-tools/)
-- [Codex AI Tooling installer guide](https://ai-toolkit.qbit.click/ai-tools/codex-ai-tooling-installer)
-- [ChatGPT Web models in Codex](https://ai-toolkit.qbit.click/ai-tools/codex-chatgpt-web)
-- [Prompt Engineering](https://ai-toolkit.qbit.click/prompt-engineering/)
-- [MCP](https://ai-toolkit.qbit.click/mcp/)
-- [Agents & Skills](https://ai-toolkit.qbit.click/agents/)
-- [Engineering reference](https://ai-toolkit.qbit.click/engineering/)
+- [Qbit AI Toolkit overview](https://docs.qbit.click/en/ai-toolkit/overview)
+- [AI Tools](https://docs.qbit.click/en/ai-toolkit/ai-tools)
+- [Codex AI Tooling installer guide](https://docs.qbit.click/en/ai-toolkit/ai-tools/codex-ai-tooling-installer)
+- [ChatGPT Web models in Codex](https://docs.qbit.click/en/ai-toolkit/ai-tools/codex-chatgpt-web)
+- [Prompt Engineering](https://docs.qbit.click/en/ai-toolkit/prompt-engineering)
+- [MCP](https://docs.qbit.click/en/ai-toolkit/mcp)
+- [Agents & Skills](https://docs.qbit.click/en/ai-toolkit/agents)
+- [Engineering reference](https://docs.qbit.click/en/ai-toolkit/engineering)
 
-The repository keeps canonical Markdown under [`docs/`](docs/). The Docusaurus application under [`website/`](website/) renders that documentation in English and Persian.
+The repository keeps canonical Markdown under [`docs/`](docs/), Persian translations under [`website/i18n/fa/`](website/i18n/fa/), and documentation assets under [`website/static/`](website/static/). The Qbit Developer Docs Portal renders the approved documentation in both languages.
 
 ## What this repository is
 
@@ -73,7 +73,7 @@ PowerShell and POSIX entrypoints are provided for cross-platform operation.
 
 For installation, profiles, lifecycle behavior, update/repair procedures, and troubleshooting, use the dedicated guide:
 
-**[Codex AI Tooling installer — setup and usage](https://ai-toolkit.qbit.click/ai-tools/codex-ai-tooling-installer)**
+**[Codex AI Tooling installer — setup and usage](https://docs.qbit.click/en/ai-toolkit/ai-tools/codex-ai-tooling-installer)**
 
 ## AI tooling capabilities
 
@@ -92,7 +92,7 @@ The current installer architecture supports repository-owned AI tooling with exp
 
 The detailed implementation model, security boundaries, runtime ownership, MCP protocol rules, and verification patterns are documented on the website:
 
-**[Repository-owned AI tooling implementation guide](https://ai-toolkit.qbit.click/ai-tools/repository-owned-ai-tooling)**
+**[Repository-owned AI tooling implementation guide](https://docs.qbit.click/en/ai-toolkit/ai-tools/repository-owned-ai-tooling)**
 
 ## Additional AI tool guides
 
@@ -100,7 +100,7 @@ The documentation site also covers tools that are useful in AI-assisted developm
 
 For example:
 
-**[Use ChatGPT Web models in Codex](https://ai-toolkit.qbit.click/ai-tools/codex-chatgpt-web)** documents `codex-chatgpt-web`, including browser-only operation, Full Harness, model routing, ChatGPT Web model selection, and current limitations around local tool use.
+**[Use ChatGPT Web models in Codex](https://docs.qbit.click/en/ai-toolkit/ai-tools/codex-chatgpt-web)** documents `codex-chatgpt-web`, including browser-only operation, Full Harness, model routing, ChatGPT Web model selection, and current limitations around local tool use.
 
 ## Repository structure
 
@@ -115,12 +115,12 @@ qbit-ai-toolkit/
 ├── templates/                 # reusable repository/CI/runtime templates
 ├── agent-assets/              # skills, policies, MCP and agent assets
 ├── docs/                      # canonical documentation source
-├── website/                   # Docusaurus presentation/build layer
+├── website/                   # Persian translations and documentation assets
 ├── tests/                     # repository-level tests
 └── tools/                     # validation and test runners
 ```
 
-See the [Toolkit architecture documentation](https://ai-toolkit.qbit.click/architecture) for the repository-level design.
+See the [Toolkit architecture documentation](https://docs.qbit.click/en/ai-toolkit/architecture) for the repository-level design.
 
 ## Catalog contract
 
@@ -149,7 +149,7 @@ Toolkit assets use semantic versions. A consumer should resolve a specific catal
 
 Compatibility changes must be explicit. Existing installer `1.0` on-disk namespaces and managed-block markers remain compatibility identifiers even though the repository itself was renamed from `qbit-toolkit` to `qbit-ai-toolkit`.
 
-See [Versioning](https://ai-toolkit.qbit.click/versioning) for the repository policy.
+See [Versioning](https://docs.qbit.click/en/ai-toolkit/versioning) for the repository policy.
 
 ## Documentation
 
@@ -161,62 +161,35 @@ The main documentation domains are:
 
 Operational setup, installers, repository-owned tooling, Codex integrations, and reusable implementation guidance.
 
-[Open AI Tools documentation →](https://ai-toolkit.qbit.click/ai-tools/)
+[Open AI Tools documentation →](https://docs.qbit.click/en/ai-toolkit/ai-tools)
 
 ### Prompt Engineering
 
 Prompt fundamentals, patterns, reasoning, orchestration, clarification and verification loops, APIs, context, security, evaluation, templates, and exercises.
 
-[Open Prompt Engineering documentation →](https://ai-toolkit.qbit.click/prompt-engineering/)
+[Open Prompt Engineering documentation →](https://docs.qbit.click/en/ai-toolkit/prompt-engineering)
 
 ### MCP
 
 Model Context Protocol configuration, usage, capability boundaries, and security guidance.
 
-[Open MCP documentation →](https://ai-toolkit.qbit.click/mcp/)
+[Open MCP documentation →](https://docs.qbit.click/en/ai-toolkit/mcp)
 
 ### Agents & Skills
 
 Reusable skills, agent policies, skill authoring, and agent-oriented development guidance.
 
-[Open Agents & Skills documentation →](https://ai-toolkit.qbit.click/agents/)
+[Open Agents & Skills documentation →](https://docs.qbit.click/en/ai-toolkit/agents)
 
 ### Engineering reference
 
 Architecture, conventions, asset contracts, security, validation, and versioning.
 
-[Open Engineering reference →](https://ai-toolkit.qbit.click/engineering/)
+[Open Engineering reference →](https://docs.qbit.click/en/ai-toolkit/engineering)
 
-## Local documentation development
+## Documentation checks
 
-The documentation website uses Docusaurus and Bun.
-
-Install website dependencies:
-
-```bash
-cd website
-bun ci
-```
-
-Run the English development site:
-
-```bash
-bun run start
-```
-
-Run the Persian development site:
-
-```bash
-bun run start:fa
-```
-
-Build both locales for production:
-
-```bash
-bun run build
-```
-
-For production-like local language-switch testing, use the preview/serve workflow defined in [`website/package.json`](website/package.json).
+Run `node --test .github/tests/docs-contract.test.mjs` to check the bilingual documentation.
 
 ## Validation
 
@@ -264,7 +237,7 @@ Committed files must not contain API keys, OAuth tokens, passwords, private keys
 
 Installers must remain repository-scoped, avoid global configuration changes, and preserve target-project application dependencies.
 
-See [`SECURITY.md`](SECURITY.md) for the repository security policy and [Security documentation](https://ai-toolkit.qbit.click/security) for engineering guidance.
+See [`SECURITY.md`](SECURITY.md) for the repository security policy and [Security documentation](https://docs.qbit.click/en/ai-toolkit/security) for engineering guidance.
 
 ## Compatibility note
 
@@ -283,10 +256,10 @@ are intentionally preserved where they are part of an established on-disk or man
 
 The public documentation site is:
 
-### [https://ai-toolkit.qbit.click](https://ai-toolkit.qbit.click)
+### [https://docs.qbit.click/en/ai-toolkit/](https://docs.qbit.click/en/ai-toolkit/)
 
 Persian documentation:
 
-### [https://ai-toolkit.qbit.click/fa/](https://ai-toolkit.qbit.click/fa/)
+### [https://docs.qbit.click/ai-toolkit/](https://docs.qbit.click/ai-toolkit/)
 
 The website is the recommended place to browse guides and operational documentation; this repository remains the canonical source for the versioned assets and Markdown documentation behind it.

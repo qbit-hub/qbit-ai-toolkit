@@ -2,9 +2,15 @@
 param([string]$FixtureRoot=(Join-Path ([IO.Path]::GetTempPath()) 'qbit-worktree-receipts'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+function Get-TestFileHash {
+  param([Parameter(Mandatory=$true)][string]$LiteralPath,[ValidateSet('SHA256')][string]$Algorithm='SHA256')
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return [pscustomobject]@{Hash=([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($LiteralPath)))).Replace('-','').ToUpperInvariant()} }
+  finally { $sha.Dispose() }
+}
 $installerRoot=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $toolkitRoot=(Resolve-Path (Join-Path $installerRoot '../..')).Path
-$hostExe=(Get-Command powershell.exe -ErrorAction Stop).Source
+$hostExe=(Get-Process -Id $PID -ErrorAction Stop).Path
 $runRoot=Join-Path ([IO.Path]::GetFullPath($FixtureRoot)) ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $runRoot|Out-Null
 $started=[DateTimeOffset]::UtcNow;$passed=0;$failed=0;$exitCode=0
@@ -37,7 +43,7 @@ function Payload([string]$Root,[string]$Id,[string]$Scope,[bool]$Terminal=$false
 }
 function Publish([string]$Root,[string]$Id,[string]$Scope,[bool]$Terminal=$false){$r=Gate $Root 'Start';Assert ($r.Code -eq 0) $r.Text;Payload $Root $Id $Scope $Terminal;$r=Gate $Root 'Checkpoint';Assert ($r.Code -eq 0) $r.Text;$r=Gate $Root 'Verify';Assert ($r.Code -eq 0) $r.Text}
 function Manifest([string]$Root){$rt=Runtime $Root;return Get-Content -LiteralPath (Join-Path (Cache $Root) ([string]$rt.continuity.receiptPaths.manifest)) -Raw -Encoding UTF8|ConvertFrom-Json}
-function SourceReceipt([string]$Root){$paths=@((Git $Root @('-c','core.quotePath=false','ls-files','--cached','--others','--exclude-standard')) -split "`r?`n"|Where-Object {$_});$paths+=@('.ai-bridge/context-checkpoint.json','.ai-bridge/context-checkpoint-pending.json','.ai-bridge/context-checkpoint-pending.json.previous');$values=[ordered]@{};foreach($p in @($paths|Sort-Object -Unique)){$f=Join-Path $Root $p;$values[$p]=if(Test-Path -LiteralPath $f -PathType Leaf){(Get-FileHash -LiteralPath $f).Hash}else{'ABSENT'}};return ($values|ConvertTo-Json -Compress)}
+function SourceReceipt([string]$Root){$paths=@((Git $Root @('-c','core.quotePath=false','ls-files','--cached','--others','--exclude-standard')) -split "`r?`n"|Where-Object {$_});$paths+=@('.ai-bridge/context-checkpoint.json','.ai-bridge/context-checkpoint-pending.json','.ai-bridge/context-checkpoint-pending.json.previous');$values=[ordered]@{};foreach($p in @($paths|Sort-Object -Unique)){$f=Join-Path $Root $p;$values[$p]=if(Test-Path -LiteralPath $f -PathType Leaf){(Get-TestFileHash -LiteralPath $f).Hash}else{'ABSENT'}};return ($values|ConvertTo-Json -Compress)}
 try{
   $bare=Join-Path $runRoot 'context.git';New-Item -ItemType Directory -Force -Path $bare|Out-Null;Git $bare @('init','--bare','-q','--initial-branch=main')|Out-Null
   $central=Join-Path $runRoot 'central';InitRepo $central;$install=Join-Path $installerRoot 'install.ps1'
@@ -140,11 +146,11 @@ try{
     WriteUtf8 (Join-Path $a 'source.txt') 'A changed source';$r=Gate $a 'Verify';Assert ($r.Code -eq 3) 'A drift falsely verified';$r=Gate $b 'Start';Assert ($r.Code -eq 0) $r.Text;$r=Gate $b 'Verify';Assert ($r.Code -eq 0) ('A drift invalidated B: '+$r.Text);Publish $a 'WS-A' 'a-source-repair'
   }
   Case 'A archive remains unchanged after new B checkpoint' {
-    Publish $a 'WS-A' 'a-archive' $true;$archive=Join-Path (Cache $a) 'workstreams/archive/WS-A.json';$hash=(Get-FileHash -LiteralPath $archive).Hash;Publish $b 'WS-B' 'b-after-a-archive';$r=Gate $a 'Start';Assert ($r.Code -eq 0) $r.Text;Assert ((Get-FileHash -LiteralPath $archive).Hash -eq $hash -and -not(Test-Path -LiteralPath (Join-Path (Cache $a) 'workstreams/active/WS-A.json'))) 'Sibling B erased, reopened or rewrote A archive';$r=Gate $a 'Verify';Assert ($r.Code -eq 0) ('A terminal receipt invalidated by B: '+$r.Text)
+    Publish $a 'WS-A' 'a-archive' $true;$archive=Join-Path (Cache $a) 'workstreams/archive/WS-A.json';$hash=(Get-TestFileHash -LiteralPath $archive).Hash;Publish $b 'WS-B' 'b-after-a-archive';$r=Gate $a 'Start';Assert ($r.Code -eq 0) $r.Text;Assert ((Get-TestFileHash -LiteralPath $archive).Hash -eq $hash -and -not(Test-Path -LiteralPath (Join-Path (Cache $a) 'workstreams/active/WS-A.json'))) 'Sibling B erased, reopened or rewrote A archive';$r=Gate $a 'Verify';Assert ($r.Code -eq 0) ('A terminal receipt invalidated by B: '+$r.Text)
   }
 }catch{$failed=1;$exitCode=1;$results.Add([pscustomobject]@{name='failure';result='FAIL';detail=$_.Exception.Message});Write-Output ('FAIL '+$_.Exception.Message)}
 finally{
-  $hashes=@();foreach($relative in @('templates/common/member/context-sync-gate.ps1','templates/common/central/tooling/context-lifecycle.ps1','templates/common/central/tooling/context-continuity.ps1','tests/integration/test-worktree-receipt-isolation.ps1')){$hashes += [ordered]@{path=$relative;sha256=(Get-FileHash -LiteralPath (Join-Path $installerRoot $relative)).Hash}}
+  $hashes=@();foreach($relative in @('templates/common/member/context-sync-gate.ps1','templates/common/central/tooling/context-lifecycle.ps1','templates/common/central/tooling/context-continuity.ps1','tests/integration/test-worktree-receipt-isolation.ps1')){$hashes += [ordered]@{path=$relative;sha256=(Get-TestFileHash -LiteralPath (Join-Path $installerRoot $relative)).Hash}}
   $summary=[ordered]@{suite='worktree-receipt-isolation';startUtc=$started.ToString('o');endUtc=[DateTimeOffset]::UtcNow.ToString('o');powershell=$PSVersionTable.PSVersion.ToString();gitVersion=(& git.exe --version);sourceHead=(Git $toolkitRoot @('rev-parse','HEAD'));sourceBranch=(Git $toolkitRoot @('branch','--show-current'));sourceHashes=$hashes;passed=$passed;failed=$failed;executed=($passed+$failed);skipped=0;exitCode=$exitCode;fixtureRoot=$runRoot;results=@($results.ToArray())}
   WriteUtf8 (Join-Path $runRoot 'results.json') ($summary|ConvertTo-Json -Depth 15);Write-Output ('WORKTREE_RECEIPTS executed='+($passed+$failed)+' passed='+$passed+' failed='+$failed+' skipped=0 exit='+$exitCode+' evidence='+$runRoot)
 }

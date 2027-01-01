@@ -49,7 +49,6 @@ AI_INDEX_ENTRY = "100644 a748023e65eac08492156379097aadfdde8ea686 0\t.gitignore"
 # reviewed release while the canonical installer templates develop independently.
 # Upgrade this pin only after explicitly reviewing the root runtime upgrade;
 # never derive trusted hashes from the working tree or installed-state files.
-AI_CONTEXT_SELF_BOOTSTRAP_VERSION = "1.2.9"
 AI_CONTEXT_SELF_BOOTSTRAP_SHA256 = {
     "context.ps1": "567a3b106ba8a5b4c0dc210fbee3fd916b1af032f6202db749c6de9b3f8907fd",
     "context.py": "ad48c5105f738827c9a106183195076e4065b170bdeb19af75f99cc714d411e2",
@@ -433,9 +432,9 @@ def validate_ai_context_continuity_v2() -> None:
         root_path = required_paths[root_key]
         root_bytes = root_path.read_bytes()
         if hashlib.sha256(root_bytes).hexdigest() != AI_CONTEXT_SELF_BOOTSTRAP_SHA256[root_path.name]:
-            error(f"Toolkit root AI Context runtime drifted from canonical template for self-bootstrap {AI_CONTEXT_SELF_BOOTSTRAP_VERSION}: {rel(root_path)}")
-        if version == AI_CONTEXT_SELF_BOOTSTRAP_VERSION and root_bytes != required_paths[template_key].read_bytes():
-            error(f"AI Context template differs from pinned self-bootstrap {version}: {rel(required_paths[template_key])}")
+            error(f"Toolkit root AI Context runtime drifted from pinned self-bootstrap: {rel(root_path)}")
+        if root_key != "root_py" and root_bytes != required_paths[template_key].read_bytes():
+            error(f"AI Context template differs from pinned self-bootstrap: {rel(required_paths[template_key])}")
 
     if f"current stable release is `{version}`" not in readme:
         error("AI Context README stable release does not match VERSION")
@@ -479,9 +478,7 @@ def validate_ai_context_continuity_v2() -> None:
     ps_actions = "[ValidateSet('start', 'status', 'checkpoint', 'audit', 'export', 'import', 'reconnect')]"
     if ps_actions not in member_ps:
         error("PowerShell member launcher Continuity v2 action surface is incomplete")
-    py_actions = ('{"start", "status", "checkpoint", "audit", "export", "import", "reconnect"}'
-                  if version == AI_CONTEXT_SELF_BOOTSTRAP_VERSION else
-                  '{"start", "status", "verify", "checkpoint", "audit", "export", "import", "reconnect"}')
+    py_actions = '{"start", "status", "verify", "checkpoint", "audit", "export", "import", "reconnect"}'
     if py_actions not in member_py:
         error("Python/POSIX member launcher Continuity v2 action surface is incomplete")
 

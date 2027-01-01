@@ -1,5 +1,35 @@
 # Reviewed independent-root enrollment
 
+## Additional Windows worktrees after the original review
+
+When an enrolled member has changed its directory, its old path-bound receipt
+remains historical. A separate new owner can be admitted after a project review
+without changing the original enrollment. Use this only to start independent
+coordination at the new location. To move a mutable workstream between machines
+use verified export, import and reconnect.
+
+The central Windows engine checks the original immutable review first. For
+a new root absent from that review, place an independently approved record at
+`references/continuity-enrollments/<repository>/<worktreeId>.json` in the
+canonical Context repository. Its only fields are
+
+- `schemaVersion` equal to 1 and `decision` equal to
+  `preserve-legacy-enroll-new-root`
+- nonempty `authority`, exact `repository`, and `reviewBlob` containing the
+  original review's Git object ID
+- absolute `memberWorktree`, its calculated `worktreeId`, and the two
+  deterministic values `scope` = `enroll-<worktreeId>` and
+  `workstreamId` = `rollout-<worktreeId>`
+
+The record must follow the first review in history, occur in the configured
+remote branch, match its working blob and have one immutable addition. Start
+exposes the approved values in `continuity.legacyEvidence.independentEnrollment`.
+The first genuine schema-v2 tracked checkpoint must use those values. Verify
+requires an independently published scoped receipt. This does not change the
+member gate or its verification of the original protected records.
+
+## Original enrollment
+
 An unknown historical owning root must not be guessed from a branch, source commit or fingerprint. A reviewed independent-root enrollment admits a named current root to publish its own new scoped continuity; it neither adopts the old Workstream nor supplies a checkpoint receipt. Without a valid committed review, the unbound-active-legacy guard continues to reject Start and Checkpoint.
 
 The project owner may publish `references/continuity-reconciliations/<repository>.json` through an explicitly reviewed canonical Context change. It has these exact fields:
@@ -20,6 +50,10 @@ The first-addition review blob is immutable. Its provenance commits must precede
 
 Runtime JSON exposes `continuity.legacyEvidence` separately from the owning scoped Workstream, before and after publication. Markdown labels that evidence as an unknown-root historical/pending intention, never a current receipt or fresh validation. Checkpoint keeps the original manifest/state/handoff and global Workstream untouched on every publication, including sibling checkpoints. The journal retains the ordinary nine required paths for a tracked checkpoint: three protected legacy entries remain unchanged, while only the new Session, scoped triple, ledger and new Workstream change. Journal and scoped Manifest bind the immutable review/protected-blob proof; replay and native Verify independently validate it. Start alone cannot satisfy Verify or the host's checkpoint requirement.
 
-The POSIX strict online lifecycle validates this same reviewed independent-root enrollment contract. It preserves the three legacy records and Workstream blobs and publishes only the admitted new scoped records, new Session, byte-exact payload, Workstream and appended ledger. Its shared validator independently derives the proof during Start, Checkpoint/retry and Verify. POSIX roots preserve case when deriving Worktree IDs. The legacy/offline POSIX writer still rejects reconciliation records before writes to prevent older repository-summary publication from overwriting protected evidence.
+The POSIX lifecycle currently rejects any repository with a committed or local reconciliation record before lifecycle writes. It does not implement Windows independent-root enrollment; this explicit unsupported-platform boundary prevents the older repository-summary writer from overwriting protected evidence. Ordinary repositories without a reconciliation record retain their existing POSIX behavior.
 
-POSIX strict support is prepared for installer `1.3.0`. Record the exact canonical Git commit and source hashes to distinguish assets; a shared version string does not establish byte parity, a completed rollout, or publication. No release tag or checkpoint/member-config schema change is implied.
+This support is included in AI Context 1.3.0. The checkpoint and member configuration schemas are unchanged.
+
+The unreleased POSIX strict path recognizes the original reviewed enrollment
+contract. A Windows additional-root review remains a Windows operation. The
+older POSIX writer continues to reject reviewed enrollment records.

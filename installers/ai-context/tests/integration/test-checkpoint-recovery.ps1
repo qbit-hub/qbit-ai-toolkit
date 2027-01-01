@@ -1,8 +1,11 @@
-param([string]$FixtureRoot = (Join-Path ([IO.Path]::GetTempPath()) 'qbit-context-recovery-agent'))
+param([string]$FixtureRoot = '')
+if ([string]::IsNullOrWhiteSpace($FixtureRoot)) {
+    $FixtureRoot = Join-Path ([IO.Path]::GetTempPath()) 'qbit-ai-context-checkpoint-recovery'
+}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $installer = Join-Path $PSScriptRoot '../../install.ps1'
-$hostExe = (Get-Command powershell -ErrorAction Stop).Source
+$hostExe = (Get-Process -Id $PID -ErrorAction Stop).Path
 $runRoot = Join-Path $FixtureRoot ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
 $passed = 0
@@ -128,7 +131,7 @@ try {
         $gate=Join-Path $member '.ai/context/context-sync-gate.ps1'
         Payload 'installed-sync-gate-sha256'
         $original=[IO.File]::ReadAllText($checkpoint)
-        WriteUtf8 (Join-Path $bare 'hooks/pre-receive') "#!/bin/sh`nexit 1`n"
+        WriteUtf8 (Join-Path $bare 'hooks/pre-receive') ("#!/bin/sh" + [Environment]::NewLine + "exit 1" + [Environment]::NewLine)
         $interrupted=RunWithoutGetFileHash $gate @('-MemberPath',$member,'-Mode','Checkpoint','-TimeoutSeconds','60')
         Assert ($interrupted.Code -eq 3 -and (ReadJournal).phase -eq 'committed' -and (Test-Path $checkpoint)) 'Expected a retained committed operation after the fixture push rejection.'
         Remove-Item -LiteralPath (Join-Path $bare 'hooks/pre-receive')
@@ -299,7 +302,7 @@ try {
         $saved=[IO.File]::ReadAllText($journalPath)
         $value=ReadJournal
         $value.phase='preparing'
-        $value.payloadSha256=Sha256File $checkpoint
+        $value.payloadSha256=(Sha256File $checkpoint)
         WriteUtf8 $journalPath ($value | ConvertTo-Json -Depth 20)
         $before=RemoteHead
         $failed=Run $launcher @('checkpoint')

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,6 +93,79 @@ class AiContextPosixUnitTests(unittest.TestCase):
             with self.assertRaises(installer.InstallerError) as caught:
                 installer.read_state(root)
             self.assertEqual(caught.exception.code, 5)
+
+    def test_invalid_package_does_not_block_state_driven_verify_or_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+
+            def make_repo(name: str) -> Path:
+                repo = root / name
+                repo.mkdir()
+                subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+                subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+                subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.invalid"], check=True)
+                (repo / "README.md").write_text("# User source\n", encoding="utf-8")
+                (repo / "AGENTS.md").write_text("# User rules\nretain this prefix\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "README.md", "AGENTS.md"], check=True)
+                subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "fixture"], check=True)
+                return repo
+
+            def run_installer(script: Path, *args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, str(script), *args],
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+
+            bad_root = root / "bad-installer"
+            (bad_root / "lib").mkdir(parents=True)
+            shutil.copy2(ROOT / "lib" / "installer.py", bad_root / "lib" / "installer.py")
+            shutil.copy2(ROOT / "manifest.json", bad_root / "manifest.json")
+            shutil.copy2(ROOT / "VERSION", bad_root / "VERSION")
+            (bad_root / "VERSION").write_text("9.9.9\\n", encoding="utf-8")
+            bad_script = bad_root / "lib" / "installer.py"
+
+            empty_repo = make_repo("invalid-package-install")
+            before = subprocess.run(
+                ["git", "-C", str(empty_repo), "status", "--porcelain", "--untracked-files=all"],
+                check=True, text=True, stdout=subprocess.PIPE,
+            ).stdout
+            install_args = (
+                "--mode", "member", "--project-id", "demo", "--repository-id", "demo-api",
+                "--context-remote", "https://example.invalid/demo-ai-context.git",
+                "--context-branch", "main", "--target", str(empty_repo), "--format", "json",
+            )
+            rejected_install = run_installer(bad_script, "--operation", "install", *install_args)
+            rejected_plan = run_installer(bad_script, "--operation", "plan", *install_args)
+            self.assertNotEqual(rejected_install.returncode, 0)
+            self.assertNotEqual(rejected_plan.returncode, 0)
+            self.assertFalse((empty_repo / installer.STATE_PATH).exists())
+            after = subprocess.run(
+                ["git", "-C", str(empty_repo), "status", "--porcelain", "--untracked-files=all"],
+                check=True, text=True, stdout=subprocess.PIPE,
+            ).stdout
+            self.assertEqual(after, before)
+
+            installed_repo = make_repo("state-driven-package-operations")
+            good_install = run_installer(
+                ROOT / "lib" / "installer.py", "--operation", "install", *install_args[:-4],
+                "--target", str(installed_repo), "--format", "json",
+            )
+            self.assertEqual(good_install.returncode, 0, good_install.stdout)
+            state_path = installed_repo / installer.STATE_PATH
+            state_before_verify = state_path.read_bytes()
+            verify = run_installer(bad_script, "--operation", "verify", "--target", str(installed_repo), "--format", "json")
+            self.assertEqual(verify.returncode, 0, verify.stdout)
+            self.assertTrue(json.loads(verify.stdout)["success"])
+            self.assertEqual(state_path.read_bytes(), state_before_verify)
+            uninstall = run_installer(bad_script, "--operation", "uninstall", "--target", str(installed_repo), "--format", "json")
+            self.assertEqual(uninstall.returncode, 0, uninstall.stdout)
+            self.assertTrue(json.loads(uninstall.stdout)["success"])
+            self.assertFalse(state_path.exists())
+            self.assertFalse((installed_repo / ".ai/context/context.ps1").exists())
+            self.assertEqual((installed_repo / "AGENTS.md").read_text(encoding="utf-8"), "# User rules\nretain this prefix\n")
+            self.assertEqual((installed_repo / "README.md").read_text(encoding="utf-8"), "# User source\n")
 
     def test_member_spec_contains_both_platform_launchers(self) -> None:
         values = installer.values("demo", "Demo", "demo-api", "demo-ai-context", "https://example.invalid/context.git", "main")

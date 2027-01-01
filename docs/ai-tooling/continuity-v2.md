@@ -5,13 +5,41 @@ sidebar_label: Continuity v2
 
 # AI Context Continuity v2
 
-Continuity v2 is the durable project-context model shipped by `installer.ai-context`. The current stable release is `1.3.0` for this source revision; actual release integration and deployment must be verified separately. It is designed for exact continuation of repository work across fresh ChatGPT/Codex sessions, accounts, machines, and temporary offline periods without treating chat history as the source of truth.
+Continuity v2 is the durable project-context model shipped by `installer.ai-context`. The current stable release is `1.3.0`. The strict POSIX implementation described below is an unreleased source change. It is designed for exact continuation of repository work across fresh ChatGPT/Codex sessions, accounts, machines, and temporary offline periods without treating chat history as the source of truth.
 
 ## Scope and authority
 
-### Windows Worktree receipt isolation
+### Independent installation and ownership
 
-The strict Windows and POSIX online workflows maintain a separate current Manifest, state and handoff per repository and normalized absolute Worktree root. `worktreeId` is `wt-` plus the first 32 lowercase SHA256 hexadecimal characters of the UTF-8 root after trailing-separator removal and path normalization. Windows drive/UNC roots use forward slashes and invariant lowercase; native POSIX roots preserve case, including on macOS. Current records are under `manifests/worktrees/<repository>/<worktreeId>.json`, `state/worktrees/<repository>/<worktreeId>.md` and `handoffs/worktrees/<repository>/<worktreeId>.md`; the Manifest/runtime declare independently verified `receiptPaths`.
+`installer.ai-context` is a standalone public asset. Its runtime depends on
+Git and the host launcher requirements listed in the installer README. It
+must work without other toolkit assets, a particular assistant, a company
+namespace or a specific Git provider. Client hooks are optional adapters.
+Product-specific selection rules, directory layouts and enrollment policies
+belong to the adopting project.
+
+The team chooses the storage topology. A private monorepo may keep context on
+a separate branch of the same remote, using a dedicated checkout to maintain
+that branch. A team with several repositories may register each member in a
+shared context store or keep separate stores and link a shared project record.
+Anyone who can read a store can read its contents. Use separate private stores
+where read permissions differ, including for private notes about public code.
+
+One repository ID owns one repository history within a project store. Register
+the monorepo root once and use component references for packages. Match IDs
+exactly, including case. The team's optional
+`references/context-links/<repository-id>.txt` declares one-way references to
+repositories, components and shared records. A store alias resolves to a
+project-owned locator page. The lifecycle reads the owner's committed list
+and checks tree entries without importing the referenced pages. Reciprocal
+links are safe because resolution stops after one hop. Links cannot transfer
+checkpoint ownership, grant access, alter the execution cursor or satisfy
+validation for another owner. The installed `docs/context-automation.md`
+describes the syntax. Existing stores may omit the list.
+
+### Owning worktree receipt isolation
+
+The released Windows strict workflow and unreleased POSIX strict workflow maintain a separate current Manifest, state and handoff per repository and normalized absolute Worktree root. `worktreeId` is `wt-` plus the first 32 lowercase SHA256 hexadecimal characters of the UTF-8 root after trailing-separator removal and path normalization. Windows drive/UNC roots use forward slashes and invariant lowercase; native POSIX roots preserve case, including on macOS. Current records are under `manifests/worktrees/<repository>/<worktreeId>.json`, `state/worktrees/<repository>/<worktreeId>.md` and `handoffs/worktrees/<repository>/<worktreeId>.md`; the Manifest/runtime declare independently verified `receiptPaths`.
 
 The older repository records remain latest-writer summaries for compatibility, not authoritative selectors for a sibling. Start selects the exact Worktree records and cursor; Checkpoint atomically publishes scoped and summary records; Verify binds the scoped records and new Session to their publication commit. Each global Workstream has one repository-and-Worktree publishing owner; a sibling must use its own distinct Workstream. Existing archives and per-Worktree receipts remain durable after other writers advance repository summaries or append validation entries.
 

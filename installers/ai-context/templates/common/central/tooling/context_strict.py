@@ -226,9 +226,16 @@ def ancestor(root, before, after):
     return cp.returncode == 0
 
 
+def require_membership(lifecycle, cache, config):
+    membership = lifecycle.membership_info(cache, config)
+    require(membership["projectMatches"], "member project does not match the central registry")
+    require(membership["registered"], "member repository is not registered")
+    return membership
+
+
 def assert_runtime(member, cache, config, lifecycle):
     head = cache_health(member, cache, config)
-    lifecycle.require_registered_member(cache, config)
+    require_membership(lifecycle, cache, config)
     state = source_state(member)
     rt = read_json(member, ".ai-bridge/context-runtime.json")
     require(rt.get("schemaVersion") == 1 and rt.get("project") == config["project"] and
@@ -441,6 +448,7 @@ def validate_payload(lifecycle, data, repository):
         require(isinstance(checkpoint[field], list) and all(isinstance(v, str) for v in checkpoint[field]), "checkpoint requires string arrays")
     continuity = checkpoint["continuity"]
     require(isinstance(continuity, dict) and set(continuity) == {"mode", "workstream", "validationLedger"}, "invalid continuity shape")
+    require(checkpoint["repository"] == repository, "checkpoint repository does not match the active repository")
     lifecycle.validate_checkpoint(checkpoint, repository)
     lifecycle.validate_no_secrets(checkpoint)
     def text(value, nullable=False):
@@ -704,7 +712,7 @@ def checkpoint(lifecycle, member, cache, config):
                 remote_identity(git(cache, "remote", "get-url", "origin"), member) == remote,
                 "retry cache origin or branch differs from config")
         require(not safe_path(member, ".ai-bridge/context-offline.json").exists(), "offline context cannot publish strict online checkpoint")
-        lifecycle.require_registered_member(cache, config)
+        require_membership(lifecycle, cache, config)
         if journal_path.exists():
             journal = decode_json(journal_path.read_bytes())
             if journal.get("stage") == "complete" and journal.get("payloadSha256") != hashlib.sha256(data).hexdigest():
@@ -853,7 +861,8 @@ def _write_runtime_locked(lifecycle, member, cache, config):
         # before the legacy renderer writes anything into the member bridge.
         previous(cache, "HEAD", config["repository"], member, paths, review)
         attestation = "no-strict-receipt"
-    runtime = lifecycle.runtime_bundle(member, cache, config, "CURRENT_OR_FETCHED", strict=True)
+    membership = require_membership(lifecycle, cache, config)
+    runtime = lifecycle.runtime_bundle(member, cache, config, "CURRENT_OR_FETCHED", membership=membership, strict=True)
     # runtime_bundle supplies presentation and registry information; the shared
     # source contract and owning receipt replace its legacy summary selection.
     runtime["member"].update(source_state(member))

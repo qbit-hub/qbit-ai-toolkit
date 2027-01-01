@@ -85,6 +85,10 @@ jobs:
         shell: bash
         run: python installers/ai-context/tests/integration/test-strict-posix.py
 
+      - name: Check standalone and linked Context stores
+        shell: bash
+        run: python installers/ai-context/tests/integration/test-context-links.py
+
       - name: Run POSIX installer integration tests
         shell: bash
         run: bash installers/ai-context/tests/integration/test-installer.sh
