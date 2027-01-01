@@ -190,6 +190,40 @@ class ValidateUnitTests(unittest.TestCase):
         validate.validate_ai_context_continuity_v2()
         self.assertEqual([], validate.errors)
 
+    def test_continuity_v2_contract_rejects_root_drift(self) -> None:
+        self.copy_continuity_fixture()
+        for name in validate.AI_CONTEXT_SELF_BOOTSTRAP_SHA256:
+            with self.subTest(name=name):
+                path = self.root / ".ai/context" / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"# unauthorized change\n")
+                validate.errors = []
+                validate.validate_ai_context_continuity_v2()
+                self.assertTrue(any("runtime drifted" in item and name in item for item in validate.errors), validate.errors)
+                path.write_bytes(original)
+
+    def test_continuity_v2_contract_rejects_matching_root_and_template_tamper(self) -> None:
+        self.copy_continuity_fixture()
+        for relative in (".ai/context/context.py", "installers/ai-context/templates/common/member/context.py"):
+            path = self.root / relative
+            write_text(path, path.read_text(encoding="utf-8") + "# matching unauthorized change\n")
+        validate.validate_ai_context_continuity_v2()
+        self.assertTrue(any("runtime drifted" in item and "context.py" in item for item in validate.errors), validate.errors)
+
+    def test_continuity_v2_contract_rejects_unreviewed_root_candidate_upgrade(self) -> None:
+        self.copy_continuity_fixture()
+        shutil.copy2(self.root / "installers/ai-context/templates/common/member/context.py",
+                     self.root / ".ai/context/context.py")
+        validate.validate_ai_context_continuity_v2()
+        self.assertTrue(any("runtime drifted" in item and "context.py" in item for item in validate.errors), validate.errors)
+
+    def test_continuity_v2_contract_rejects_unchanged_powershell_template_drift(self) -> None:
+        self.copy_continuity_fixture()
+        path = self.root / "installers/ai-context/templates/common/member/context.ps1"
+        write_text(path, path.read_text(encoding="utf-8") + "# unauthorized template change\n")
+        validate.validate_ai_context_continuity_v2()
+        self.assertTrue(any("template differs from pinned self-bootstrap" in item for item in validate.errors), validate.errors)
+
     def test_continuity_v2_contract_rejects_toolkit_schema_v1_policy_drift(self) -> None:
         self.copy_continuity_fixture()
         path = self.root / "AGENTS.md"
@@ -211,7 +245,7 @@ class ValidateUnitTests(unittest.TestCase):
         path = self.root / ".ai" / "context" / "context.ps1"
         write_text(path, path.read_text(encoding="utf-8") + "# drift\n")
         validate.validate_ai_context_continuity_v2()
-        self.assertTrue(any("Toolkit root AI Context runtime drifted from canonical template" in item for item in validate.errors), validate.errors)
+        self.assertTrue(any("Toolkit root AI Context runtime drifted from pinned self-bootstrap" in item for item in validate.errors), validate.errors)
 
     def test_all_files_excludes_ai_context_runtime_artifacts(self) -> None:
         write_text(self.root / ".ai" / "context" / "cache" / "project-context" / "runtime.json", "{}\n")

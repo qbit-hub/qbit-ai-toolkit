@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add POSIX strict online Start, Status, Verify and Checkpoint with owning worktree receipts, publication attestation and retry protection.
+- Preserve standalone links and the Windows gate used by released installations.
+
 ## 1.3.0
 
 - Add optional, project-owned links between repository records, shared context, monorepo components and external store locators.

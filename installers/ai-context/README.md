@@ -1,6 +1,6 @@
 # AI Context Lifecycle installer
 
-`installer.ai-context` installs the zero-touch AI context lifecycle as a versioned toolkit asset. The current stable release is `1.3.0` for this source revision (following version `1.2.9`); this source-level designation does not prove that a canonical branch has been merged, deployed, or independently accepted; Continuity v2 is supported on Windows, Linux, and macOS in two modes:
+`installer.ai-context` installs the zero-touch AI context lifecycle as a versioned toolkit asset. The current stable release is `1.3.0`. Unreleased changes are described below. Continuity v2 is supported on Windows, Linux, and macOS in two installation modes:
 
 - `member`: installs repository launchers/config plus managed lifecycle blocks in `AGENTS.md`, `AI_CONTEXT.md`, `.gitignore`, and `.ai-bridge/.gitignore`.
 - `central`: installs the canonical lifecycle engines, member launcher templates, checkpoint schema, regression suites, and automation documentation. It seeds project continuity files only when absent; seeded continuity becomes project-owned immediately and is never overwritten or removed by installer update/uninstall.
@@ -43,6 +43,19 @@ The generic launchers run directly. Client-specific hooks can automate invocatio
 The strict synchronization gate and reviewed enrollment are Windows features.
 The standalone installer and repository links also support POSIX hosts.
 This release does not certify a native POSIX strict gate.
+
+## POSIX strict online verification in unreleased source
+
+The published 1.3.0 archive retains its original POSIX lifecycle. This source
+adds an installed strict online POSIX path. Update the central store first,
+then the member from the same source. Existing released launchers continue
+to access their supported legacy lifecycle.
+
+Run `bash .ai/context/context.sh start`, then `verify` to check an existing
+owning publication. `checkpoint` publishes a new scoped receipt. Strict POSIX
+verify requires live Git access, a clean synchronized context cache and a
+matching source fingerprint. Offline portability remains available in the
+legacy flow. It does not satisfy strict online verification.
 
 ## Platform requirements
 

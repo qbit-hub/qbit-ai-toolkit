@@ -144,19 +144,35 @@ class ContextLinks(unittest.TestCase):
         other = self.repo("Different directory", "main", self.remote)
         self.installer(other, "install", owner="editor")
         self.checkpoint(other, "editor", "EDITOR-ONLY")
-        path = "notes:manifests/repositories/editor.json"
+        editor = self.launch(other)["continuity"]["receiptPaths"]
+        path = "notes:" + editor["manifest"]
         previous = self.git(self.remote, "rev-parse", path)
         self.checkpoint(self.member, "calendar", "Preliminary record")
         self.checkpoint(self.member, "calendar", "CALENDAR-ONLY")
         self.assertEqual(self.git(self.remote, "rev-parse", path), previous)
-        for repo, own, peer in [(self.member, "calendar", "editor"), (other, "editor", "calendar")]:
+        calendar = self.launch(self.member)["continuity"]["receiptPaths"]
+        for repo, own, peer, peer_receipt in [(self.member, "calendar", "editor", editor),
+                                              (other, "editor", "calendar", calendar)]:
             runtime = self.launch(repo)
             self.assertEqual(runtime["repository"], own)
+            target = f"handoffs/repositories/{peer}.md" if WINDOWS else peer_receipt["handoff"]
             self.assertEqual(runtime["contextLinks"]["items"], [
-                dict(ref="repository/" + peer, target="handoffs/repositories/" + peer + ".md",
-                     path="handoffs/repositories/" + peer + ".md", status="available")])
+                dict(ref="repository/" + peer, target=target, path=target, status="available")])
             self.assertIn(own.upper() + "-ONLY", self.markdown)
             self.assertNotIn(peer.upper() + "-ONLY", self.markdown)
+
+    @unittest.skipIf(WINDOWS, "Windows maintains repository summaries")
+    def test_scoped_peer_link_remains_missing_if_two_handoffs_exist(self):
+        self.publish({"repositories/repositories.yaml": self.registry + "  editor:\n    role: client\n",
+                      self.links: "repository/editor\n"})
+        other = self.repo("First Editor checkout", "main", self.remote)
+        sibling = self.repo("Second Editor checkout", "main", self.remote)
+        for repo in (other, sibling):
+            self.installer(repo, "install", owner="editor")
+            self.checkpoint(repo, "editor", "Independent fixture")
+        item, = self.launch(self.member)["contextLinks"]["items"]
+        self.assertEqual(item["status"], "missing")
+        self.assertEqual(item["path"], "handoffs/repositories/editor.md")
 
     def test_invalid_lists_never_take_over_the_owner(self):
         for text in ("repository/unknown", "repository/calendar", "shared\nshared", "shared\nstore/../shared",

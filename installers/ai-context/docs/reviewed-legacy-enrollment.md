@@ -53,3 +53,7 @@ Runtime JSON exposes `continuity.legacyEvidence` separately from the owning scop
 The POSIX lifecycle currently rejects any repository with a committed or local reconciliation record before lifecycle writes. It does not implement Windows independent-root enrollment; this explicit unsupported-platform boundary prevents the older repository-summary writer from overwriting protected evidence. Ordinary repositories without a reconciliation record retain their existing POSIX behavior.
 
 This support is included in AI Context 1.3.0. The checkpoint and member configuration schemas are unchanged.
+
+The unreleased POSIX strict path recognizes the original reviewed enrollment
+contract. A Windows additional-root review remains a Windows operation. The
+older POSIX writer continues to reject reviewed enrollment records.
