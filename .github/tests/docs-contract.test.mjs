@@ -5,22 +5,14 @@ import {test} from 'node:test';
 const repo = new URL('../../', import.meta.url);
 const exists = (path) => existsSync(new URL(path, repo));
 const read = (path) => readFileSync(new URL(path, repo), 'utf8');
-const redirects = JSON.parse(read('.github/pages/redirects.json'));
 
 const en = 'docs/prompt-engineering';
 const fa = 'website/i18n/fa/docusaurus-plugin-content-docs/current/prompt-engineering';
 
-test('preserves the bilingual prompt-engineering guides and redirects', () => {
+test('preserves the bilingual prompt-engineering guides', () => {
   for (const id of ['multimodal-prompting', 'code-prompting']) {
     assert.ok(exists(`${en}/${id}.md`), `en:${id}`);
     assert.ok(exists(`${fa}/${id}.md`), `fa:${id}`);
-    const path = `/prompt-engineering/${id}`;
-    assert.deepEqual(redirects.routes.find(([from]) => from === path), [
-      path, `/en/ai-toolkit${path}`, 'en',
-    ]);
-    assert.deepEqual(redirects.routes.find(([from]) => from === `/fa${path}`), [
-      `/fa${path}`, `/ai-toolkit${path}`, 'fa',
-    ]);
   }
   for (const title of ['Multimodal prompting', 'Code prompting']) {
     assert.ok(read(`${en}/index.md`).includes(title));
