@@ -5,7 +5,8 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'website/**'
+      - 'website/i18n/**'
+      - 'website/static/**'
       - '.github/pages/**'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
@@ -31,6 +32,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '24'
+
+      - name: Validate the documentation contract
+        run: node --test .github/pages/docs-contract.test.mjs
 
       - name: Build the legacy URL redirects
         run: node .github/pages/build.mjs

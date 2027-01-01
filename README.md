@@ -2,8 +2,8 @@
 
 Qbit AI Toolkit is the canonical, versioned source for reusable AI-development tooling in the Qbit ecosystem. It contains installers, schemas, templates, prompts, libraries, agent assets, policies, documentation, and validation tooling that can be consumed by Qbit products and other compatible repositories.
 
-> **Documentation website:** [ai-toolkit.qbit.click](https://ai-toolkit.qbit.click)<br/>
-> **Persian documentation:** [ai-toolkit.qbit.click/fa/](https://ai-toolkit.qbit.click/fa/)
+> **Documentation website:** [Qbit Developer Docs Portal](https://docs.qbit.click/en/ai-toolkit/)<br/>
+> **Persian documentation:** [Qbit Developer Docs Portal](https://docs.qbit.click/ai-toolkit/)
 
 ## Start here
 
@@ -18,7 +18,7 @@ For most users, the documentation website is the best entry point:
 - [Agents & Skills](https://ai-toolkit.qbit.click/agents/)
 - [Engineering reference](https://ai-toolkit.qbit.click/engineering/)
 
-The repository keeps canonical Markdown under [`docs/`](docs/). The Docusaurus application under [`website/`](website/) renders that documentation in English and Persian.
+The repository keeps canonical Markdown under [`docs/`](docs/), Persian translations under [`website/i18n/fa/`](website/i18n/fa/), and documentation assets under [`website/static/`](website/static/). The Qbit Developer Docs Portal renders the approved documentation in both languages.
 
 ## What this repository is
 
@@ -115,7 +115,7 @@ qbit-ai-toolkit/
 ├── templates/                 # reusable repository/CI/runtime templates
 ├── agent-assets/              # skills, policies, MCP and agent assets
 ├── docs/                      # canonical documentation source
-├── website/                   # Docusaurus presentation/build layer
+├── website/                   # Persian translations and documentation assets
 ├── tests/                     # repository-level tests
 └── tools/                     # validation and test runners
 ```
@@ -187,36 +187,9 @@ Architecture, conventions, asset contracts, security, validation, and versioning
 
 [Open Engineering reference →](https://ai-toolkit.qbit.click/engineering/)
 
-## Local documentation development
+## Documentation redirects
 
-The documentation website uses Docusaurus and Bun.
-
-Install website dependencies:
-
-```bash
-cd website
-bun ci
-```
-
-Run the English development site:
-
-```bash
-bun run start
-```
-
-Run the Persian development site:
-
-```bash
-bun run start:fa
-```
-
-Build both locales for production:
-
-```bash
-bun run build
-```
-
-For production-like local language-switch testing, use the preview/serve workflow defined in [`website/package.json`](website/package.json).
+GitHub Pages serves the legacy redirects from `.github/pages/redirects.json`. Run `node --test .github/pages/docs-contract.test.mjs` to check the bilingual documentation and redirects, and `node .github/pages/build.mjs` to build the redirect output locally.
 
 ## Validation
 
