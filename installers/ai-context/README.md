@@ -1,6 +1,6 @@
 # AI Context Lifecycle installer
 
-`installer.ai-context` installs the zero-touch AI context lifecycle as a versioned toolkit asset. The current stable release is `1.3.0`. Unreleased changes are described below. Continuity v2 is supported on Windows, Linux, and macOS in two installation modes:
+`installer.ai-context` installs the zero-touch AI context lifecycle as a versioned toolkit asset. The current stable release is `1.3.1`. Continuity v2 is supported on Windows, Linux, and macOS in two installation modes:
 
 - `member`: installs repository launchers/config plus managed lifecycle blocks in `AGENTS.md`, `AI_CONTEXT.md`, `.gitignore`, and `.ai-bridge/.gitignore`.
 - `central`: installs the canonical lifecycle engines, member launcher templates, checkpoint schema, regression suites, and automation documentation. It seeds project continuity files only when absent; seeded continuity becomes project-owned immediately and is never overwritten or removed by installer update/uninstall.
@@ -38,18 +38,17 @@ An optional `references/context-links/<repository-id>.txt` file in each store
 connects related records. See [link syntax, ownership and examples](templates/common/central/docs/context-automation.md.tpl#context-ownership-and-links).
 The generic launchers run directly. Client-specific hooks can automate invocation.
 
-## Platform coverage in 1.3.0
+## Platform coverage
 
-The strict synchronization gate and reviewed enrollment are Windows features.
-The standalone installer and repository links also support POSIX hosts.
-This release does not certify a native POSIX strict gate.
+The native PowerShell synchronization gate, scoped offline transfer and
+reviewed enrollment described below apply to Windows. Linux and macOS use the
+installed Bash launcher, including the strict online lifecycle.
 
-## POSIX strict online verification in unreleased source
+## POSIX strict online verification
 
-The published 1.3.0 archive retains its original POSIX lifecycle. This source
-adds an installed strict online POSIX path. Update the central store first,
-then the member from the same source. Existing released launchers continue
-to access their supported legacy lifecycle.
+The 1.3.1 release includes the strict online POSIX path. Update the central
+store first, then the member from the same release. Existing launchers
+continue to access their supported legacy lifecycle.
 
 Run `bash .ai/context/context.sh start`, then `verify` to check an existing
 owning publication. `checkpoint` publishes a new scoped receipt. Strict POSIX
@@ -184,6 +183,12 @@ The POSIX launcher uses only Python's standard library plus Git. Cache refresh i
 Online checkpoint publication uses ancestry checks rather than automatic history rewriting. A normal push is attempted first; after a rejection the lifecycle fetches the configured branch and only retries/fast-forwards when one side is already an ancestor of the other. Independent local and remote advances fail closed with both histories preserved. The checkpoint path never auto-merges, rebases, resets, or force-pushes divergent context history.
 
 `export` creates an ignored `.ai-bridge/context-transfer/` package containing a verified Git bundle plus a manifest with project/repository identity, source provenance, continuity summary, byte length, and SHA-256. Export requires a clean context cache and scans all tracked context files for unsupported file types, symlink/reparse escapes, non-UTF-8 content, and secret-like material. `import` verifies the manifest, bundle size/hash, Git bundle integrity, configured repository/branch identity, and exact source HEAD before creating or accepting a local context cache. An imported cache runs `start` and `checkpoint` without network access and reports freshness as `OFFLINE_IMPORTED_CONTEXT`; offline checkpoints commit locally and never attempt a push.
+
+On Windows, run `recover-offline.ps1 -Target <member-root>` from the extracted
+1.3.1 release if 1.3.0 left a prepared terminal checkpoint after a schema 2
+offline transfer. Keep the original payload, journal, transfer bundle and
+member source in place. The command replays the matching operation with the
+release engine, including archive creation and offline marker advancement.
 
 When connectivity returns, `reconnect` is the only supported automatic exit from imported offline mode. If the remote context branch is an ancestor of the local offline history, reconnect performs a normal non-force push. If the local history is an ancestor of the remote, it fast-forwards locally. If both sides advanced independently, reconnect fails closed and preserves both histories plus the offline marker; it never auto-merges, rebases, resets, or force-pushes divergent continuity.
 

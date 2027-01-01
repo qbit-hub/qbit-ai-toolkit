@@ -5,7 +5,7 @@ sidebar_label: Continuity v2
 
 # AI Context Continuity v2
 
-Continuity v2 is the durable project-context model shipped by `installer.ai-context`. The current stable release is `1.3.0`. The strict POSIX implementation described below is an unreleased source change. It is designed for exact continuation of repository work across fresh ChatGPT/Codex sessions, accounts, machines, and temporary offline periods without treating chat history as the source of truth.
+Continuity v2 is the durable project-context model shipped by `installer.ai-context`. The current stable release is `1.3.1`. It includes the strict POSIX online lifecycle and Windows recovery for a prepared offline archive checkpoint. It is designed for exact continuation of repository work across fresh ChatGPT/Codex sessions, accounts, machines, and temporary offline periods.
 
 ## Scope and authority
 
@@ -193,7 +193,7 @@ A managed member's `AGENTS.md` must require:
 7. fail-closed offline reconnect behavior;
 8. preservation of unrelated dirty work and prohibition on destructive recovery.
 
-`qbit-ai-toolkit` is the installer source-of-truth and is intentionally not self-installed as a normal consumer, but its root `AGENTS.md` follows the same Continuity v2 checkpoint policy. Its repository-local `.ai/context/` launchers remain pinned to the reviewed member runtime at version 1.2.9 while candidate installer templates develop at 1.3.0. `tools/validate.py` checks every root launcher's exact bytes against release SHA-256 pins, independently of candidate templates or installed-state files. Templates at the pinned version must also match the root bytes. A self-bootstrap upgrade requires explicit review of the root launchers and their version/hash pins together; changing candidate templates alone never upgrades the Toolkit root.
+`qbit-ai-toolkit` is the installer source repository. Its root `AGENTS.md` follows the Continuity v2 checkpoint policy, and its repository-local `.ai/context/` launchers use a reviewed bootstrap. `tools/validate.py` checks every root launcher's exact bytes against SHA-256 pins. A self-bootstrap upgrade requires review of the root launchers and their version and hash pins together.
 
 ## Release and rollout contract
 

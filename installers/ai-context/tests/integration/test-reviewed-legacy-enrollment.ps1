@@ -193,7 +193,7 @@ try{
     $pattern='(?s)# The same validator.*?# End shared reviewed legacy validator\.'
     Assert ([regex]::Match($source,$pattern).Value -ceq [regex]::Match($gate,$pattern).Value) 'Engine and native independent validator drifted'
     $r=Run $install @('-Operation','verify','-Target',$a,'-Format','json');Assert ($r.Code -eq 0) $r.Text
-    $r=Run $install @('-Operation','plan','-Target',$a,'-Format','json');Assert ($r.Code -eq 0 -and @(($r.Text|ConvertFrom-Json).actions).Count -eq 0) 'Installed 1.3.0 is not idempotent'
+    $r=Run $install @('-Operation','plan','-Target',$a,'-Format','json');Assert ($r.Code -eq 0 -and @(($r.Text|ConvertFrom-Json).actions).Count -eq 0) 'Installed package is not idempotent'
   }
 }catch{$failed=1;$exitCode=1;$results.Add([pscustomobject]@{name='failure';result='FAIL';detail=$_.Exception.Message});Write-Output ('FAIL '+$_.Exception.Message)}
 finally{

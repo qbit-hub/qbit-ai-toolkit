@@ -826,6 +826,89 @@ $tests += @{ Name = 'offline export import resumes exact workstream without remo
     } finally { Remove-Item -LiteralPath $env.Base -Recurse -Force -ErrorAction SilentlyContinue }
 } }
 
+$tests += @{ Name = 'first relocated offline checkpoint archives its transferred Workstream after an interrupted commit'; Run = {
+    $env = New-TestEnvironment -Name 'offline-terminal'
+    try {
+        Invoke-Launcher -Env $env -Action 'start'
+        Initialize-GitIdentity -Root $env.Cache
+        Write-TrackedCheckpoint -Env $env
+        $checkpoint = Get-Content -LiteralPath $env.Checkpoint -Raw -Encoding UTF8 | ConvertFrom-Json
+        $checkpoint.continuity.workstream.items = @($checkpoint.continuity.workstream.items[0])
+        $checkpoint | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $env.Checkpoint -Encoding UTF8
+        Invoke-Launcher -Env $env -Action 'checkpoint'
+        Invoke-Launcher -Env $env -Action 'export'
+
+        $root = Join-Path $env.Base 'offline-terminal-reader'
+        Invoke-Git -Root $env.Base -Arguments @('clone',$env.MemberBare,$root) | Out-Null
+        $transfer = Join-Path $root '.ai-bridge/context-transfer'
+        New-Item -ItemType Directory -Path $transfer -Force | Out-Null
+        foreach ($name in @('manifest.json','context.bundle')) {
+            Copy-Item -LiteralPath (Join-Path $env.MemberClone ".ai-bridge/context-transfer/$name") -Destination (Join-Path $transfer $name)
+        }
+        $remote = [IO.Path]::GetFullPath($env.ContextBare)
+        Assert-True -Condition ((Split-Path -Parent $remote) -eq [IO.Path]::GetFullPath($env.Base)) -Message 'The disconnected remote must be inside the fixture.'
+        Move-Item -LiteralPath $remote -Destination "$remote.offline"
+
+        $consumer = [pscustomobject]@{
+            MemberClone=$root; Launcher=(Join-Path $root '.ai/context/context.ps1')
+            Cache=(Join-Path $root '.ai/context/cache/project-context')
+            Checkpoint=(Join-Path $root '.ai-bridge/context-checkpoint.json')
+        }
+        Invoke-Launcher -Env $consumer -Action 'import'
+        Initialize-GitIdentity -Root $consumer.Cache
+        Invoke-Launcher -Env $consumer -Action 'start'
+        $runtimePath = Join-Path $root '.ai-bridge/context-runtime.json'
+        $before = Get-Content -LiteralPath $runtimePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-True -Condition ($before.continuity.receiptSource -eq 'offline-transfer' -and $before.continuity.currentItemId -eq 'WS-1') -Message 'Reader must use the transferred cursor before its first checkpoint.'
+
+        $checkpoint.status = 'VALIDATED'
+        $checkpoint.nextAction = 'Review the completed fixture.'
+        $checkpoint.continuity.validationLedger = @()
+        $stream = $checkpoint.continuity.workstream
+        $stream.status = 'COMPLETED'
+        $stream.items[0].status = 'COMPLETED'
+        $stream.cursor.currentItemId = $null
+        $stream.cursor.lastCompletedItemId = 'WS-1'
+        $stream.cursor.nextAction = $checkpoint.nextAction
+        $checkpoint | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $consumer.Checkpoint -Encoding UTF8
+        $author = Invoke-Git -Root $consumer.Cache -Arguments @('config','--local','user.name')
+        try {
+            # An invalid local identity fails Git commit after the journal
+            # and index are prepared, with the remote still disconnected.
+            Invoke-Git -Root $consumer.Cache -Arguments @('config','--local','user.name',' ') | Out-Null
+            $interrupted = Invoke-LauncherAllowFailure -Env $consumer -Action 'checkpoint'
+            Assert-True -Condition ($interrupted.ExitCode -ne 0 -and $interrupted.Output -like '*git commit*') -Message 'The fixture must stop at Git commit.'
+        } finally {
+            Invoke-Git -Root $consumer.Cache -Arguments @('config','--local','user.name',$author) | Out-Null
+        }
+        $journalPath = Join-Path $root '.ai-bridge/context-checkpoint-pending.json'
+        $pending = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-True -Condition ($pending.phase -eq 'prepared') -Message 'The failed commit must retain its prepared journal.'
+        $retired = 'workstreams/active/landing-polish.json'
+        Assert-True -Condition ((Invoke-Git -Root $consumer.Cache -Arguments @('diff','--cached','--name-only','--diff-filter=D','--',$retired)) -eq $retired) -Message 'The interrupted commit must already have staged the active path deletion.'
+        Invoke-Launcher -Env $consumer -Action 'checkpoint'
+
+        $after = Get-Content -LiteralPath $runtimePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $marker = Get-Content -LiteralPath (Join-Path $root '.ai-bridge/context-offline.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $completed = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-True -Condition ($completed.phase -eq 'completed' -and $completed.id -eq $pending.id -and
+                                $completed.payloadSha256 -eq $pending.payloadSha256) -Message 'Replay must complete the original journal without replacing the payload.'
+        Assert-True -Condition ($after.context.freshness -eq 'OFFLINE_IMPORTED_CONTEXT' -and $marker.currentContextHead -eq $after.context.head) -Message 'Offline completion must advance the local marker.'
+        Assert-True -Condition ($after.continuity.workstreamStatus -eq 'COMPLETED' -and $null -eq $after.continuity.currentItemId) -Message 'Reader must publish a terminal local cursor.'
+        $original = $before.continuity.receiptPaths.manifest
+        Assert-True -Condition ((Invoke-Git -Root $consumer.Cache -Arguments @('rev-parse',"$($before.context.head):$original")) -eq (Invoke-Git -Root $consumer.Cache -Arguments @('rev-parse',"HEAD:$original"))) -Message 'Original owner Manifest must retain its exact blob.'
+        Assert-True -Condition (-not (Test-Path -LiteralPath (Join-Path $consumer.Cache 'workstreams/active/landing-polish.json'))) -Message 'The transferred active path must be retired.'
+        Assert-True -Condition (Test-Path -LiteralPath (Join-Path $consumer.Cache 'workstreams/archive/landing-polish.json')) -Message 'The terminal Workstream must be archived.'
+        Assert-True -Condition ((Invoke-Git -Root "$remote.offline" -Arguments @('rev-parse','refs/heads/main')) -eq $before.context.head) -Message 'The disconnected remote must retain its exact HEAD.'
+    } finally {
+        $fixture = [IO.Path]::GetFullPath($env.Base)
+        $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+        if ($fixture.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -and $fixture -ne $temp) {
+            Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+} }
+
 $tests += @{ Name = 'legacy snapshot transfer remains readable without granting Workstream ownership'; Run = {
     $env = New-TestEnvironment -Name 'offline-legacy-snapshot'
     try {
