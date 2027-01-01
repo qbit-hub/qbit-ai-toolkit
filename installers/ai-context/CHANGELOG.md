@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.3.1
 
 - Add POSIX strict online Start, Status, Verify and Checkpoint with owning worktree receipts, publication attestation and retry protection.
 - Preserve standalone links and the Windows gate used by released installations.
+- Allow the first Windows checkpoint after a verified offline relocation to archive its original active Workstream. Validate that single deletion against the transfer anchor and journal base.
+- Add `recover-offline.ps1` to replay a matching prepared Windows checkpoint with the release engine while keeping the original member source, transfer bundle, and cache history.
+- Resume a prepared archive checkpoint after an interrupted Git commit without staging the same deletion twice.
 
 ## 1.3.0
 

@@ -9,7 +9,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ConfigPath,
 
-    [switch]$Offline
+    [switch]$Offline,
+
+    [switch]$ReplayOnly
 )
 
 Set-StrictMode -Version Latest
@@ -891,6 +893,28 @@ function Assert-CheckpointJournalFiles {
     }
 }
 
+function Get-TransferredArchivePredecessor {
+    param([object]$Journal, [string]$Repository, [string]$WorkstreamId)
+
+    if ([string]$Journal.baseCommit -cnotmatch '^[0-9a-f]{40,64}$') { return $null }
+    $transfer = Get-ContinuityOfflineOwnershipTransfer -ContextRoot $contextRoot -Repository $Repository -MemberRoot $memberRootFullPath
+    if ($null -eq $transfer -or -not (Test-GitAncestor -ContextRoot $contextRoot -Ancestor $transfer.sourceContextHead -Descendant ([string]$Journal.baseCommit))) { return $null }
+
+    $anchor = [string]$transfer.sourceContextHead
+    $source = ConvertFrom-ContinuityGitJson (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('show', "${anchor}:$($transfer.sourceManifest)")).Output
+    $path = "workstreams/active/$WorkstreamId.json"
+    if (-not ($source.PSObject.Properties.Name -contains 'continuity') -or
+        $null -eq $source.continuity -or
+        [string]$source.continuity.workstreamId -cne $WorkstreamId -or
+        [string]$source.continuity.workstreamPath -cne $path) { return $null }
+
+    $sourceBlob = Invoke-Git -WorkingDirectory $contextRoot -Arguments @('rev-parse', "${anchor}:$path") -AllowFailure
+    $baseBlob = Invoke-Git -WorkingDirectory $contextRoot -Arguments @('rev-parse', "$($Journal.baseCommit):$path") -AllowFailure
+    if ($sourceBlob.ExitCode -ne 0 -or $baseBlob.ExitCode -ne 0 -or $sourceBlob.Output -cne $baseBlob.Output) { return $null }
+
+    return $path
+}
+
 function Complete-PendingCheckpoint {
     param([object]$Journal, [string]$JournalPath, [string]$CheckpointPath)
     $repo = [string]$checkpoint.repository
@@ -906,6 +930,7 @@ function Complete-PendingCheckpoint {
     }
     $requiredPaths = @([string]$Journal.session, $ownerPaths.State, $ownerPaths.Handoff, $ownerPaths.Manifest, $ownerPaths.LegacyState, $ownerPaths.LegacyHandoff, $ownerPaths.LegacyManifest)
     $allowedPaths = @($requiredPaths)
+    $transferredArchivePredecessor = $null
     if ([int]$checkpoint.schemaVersion -eq 2) {
         $requiredPaths += Get-ContinuityValidationLedgerPath -Repository $repo
         if ($null -ne $checkpoint.continuity.workstream) { $requiredPaths += Get-ContinuityWorkstreamRelativePath -Workstream $checkpoint.continuity.workstream }
@@ -926,6 +951,13 @@ function Complete-PendingCheckpoint {
                 if ($previousPath -notmatch '^workstreams/(active|archive)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$') { throw 'CONTEXT_UNSYNCED: previous workstream path is invalid.' }
                 $allowedPaths += $previousPath
             }
+        } elseif ($Offline -and $null -ne $checkpoint.continuity.workstream -and
+                  $script:ContinuityTerminalWorkstreamStatuses -ccontains [string]$checkpoint.continuity.workstream.status) {
+            # The first relocated checkpoint has no prior target Manifest.
+            # Derive the one allowed deletion from the verified source receipt
+            # and the immutable journal base, even after the active file was removed.
+            $transferredArchivePredecessor = Get-TransferredArchivePredecessor -Journal $Journal -Repository $repo -WorkstreamId ([string]$checkpoint.continuity.workstream.id)
+            if ($null -ne $transferredArchivePredecessor) { $allowedPaths += $transferredArchivePredecessor }
         }
     }
     $recordedPaths = @($Journal.files | ForEach-Object { [string]$_.path })
@@ -935,6 +967,9 @@ function Complete-PendingCheckpoint {
             if ($recordedPaths -cnotcontains $path) { throw 'CONTEXT_UNSYNCED: checkpoint journal lacks a required owning-member record.' }
         }
         foreach ($entry in @($Journal.files)) {
+            if ($null -ne $transferredArchivePredecessor -and [string]$entry.path -ceq $transferredArchivePredecessor -and [string]$entry.blob -cne '') {
+                throw 'CONTEXT_UNSYNCED: transferred active Workstream may only be removed when archiving; all files preserved.'
+            }
             if ($allowedPaths -cnotcontains [string]$entry.path -or [string]$entry.path -match '[\\]' -or ([string]$entry.blob -ne '' -and [string]$entry.blob -notmatch '^[0-9a-f]{40,64}$') -or ($requiredPaths -ccontains [string]$entry.path -and [string]::IsNullOrWhiteSpace([string]$entry.blob))) { throw 'CONTEXT_UNSYNCED: checkpoint journal contains an unauthorized file scope; all files preserved.' }
         }
     }
@@ -961,7 +996,17 @@ function Complete-PendingCheckpoint {
             $protectedNames=@($legacyReview.Proof.files|ForEach-Object {[string]$_.path})
             $paths=@($paths|Where-Object {$protectedNames -cnotcontains $_})
         }
-        Invoke-Git -WorkingDirectory $contextRoot -Arguments (@('add','--') + $paths) | Out-Null
+        $removed = @($Journal.files | Where-Object { [string]$_.blob -ceq '' } | ForEach-Object { [string]$_.path })
+        $stagePaths = $paths
+        if ($removed.Count -gt 0) {
+            # A failed commit can leave a deletion staged. Git add rejects
+            # that path when it is already absent from both worktree and index.
+            $indexed = (Invoke-Git -WorkingDirectory $contextRoot -Arguments (@('ls-files','--') + $removed)).Output -split "`n"
+            $stagePaths = @($paths | Where-Object { $removed -cnotcontains $_ -or $indexed -ccontains $_ })
+        }
+        if ($stagePaths.Count -gt 0) {
+            Invoke-Git -WorkingDirectory $contextRoot -Arguments (@('add','--') + $stagePaths) | Out-Null
+        }
         Invoke-Git -WorkingDirectory $contextRoot -Arguments @('diff','--cached','--check') | Out-Null
         Invoke-Git -WorkingDirectory $contextRoot -Arguments (@('commit','-m',[string]$Journal.message,'--') + $paths) | Out-Null
         $Journal.commit = (Invoke-Git -WorkingDirectory $contextRoot -Arguments @('rev-parse','HEAD')).Output
@@ -1079,6 +1124,7 @@ if ($Action -eq 'start') {
 }
 
 if ($Action -eq 'checkpoint') {
+    if ($ReplayOnly -and -not $Offline) { throw 'Checkpoint recovery requires imported offline Context.' }
     Assert-RegisteredMember -ContextRoot $contextRoot -Config $config | Out-Null
     $checkpointFreshness = if ($Offline) { 'OFFLINE_IMPORTED_CONTEXT' } else { 'CURRENT_OR_FETCHED' }
 
@@ -1109,6 +1155,7 @@ if ($Action -eq 'checkpoint') {
         }
         if ($journal.phase -ne 'completed') { throw 'CONTEXT_UNSYNCED: a different payload or source cannot overwrite a pending checkpoint; preserve journal and cache for recovery.' }
     }
+    if ($ReplayOnly) { throw 'CONTEXT_UNSYNCED: no matching offline checkpoint to replay; all files preserved.' }
     if ($contextState.dirty) { throw 'Automated checkpoint refused because the central context cache has pre-existing uncommitted changes.' }
     Assert-ContinuityTransition -ContextRoot $contextRoot -Checkpoint $checkpoint -Repository ([string]$config.repository) -MemberRoot $memberRootFullPath
     $ownershipTransfer = Get-ContinuityOfflineOwnershipTransfer -ContextRoot $contextRoot -Repository ([string]$config.repository) -MemberRoot $memberRootFullPath
