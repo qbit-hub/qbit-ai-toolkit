@@ -2,11 +2,11 @@ name: Deploy documentation
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - 'docs/**'
       - 'website/**'
+      - '.github/pages/**'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
@@ -19,31 +19,21 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.0'
+          persist-credentials: false
 
-      - name: Install dependencies
-        working-directory: website
-        run: bun install --frozen-lockfile
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
 
-      - name: Install Playwright Chromium
-        working-directory: website
-        run: bunx playwright install --with-deps chromium
-
-      - name: Validate documentation
-        working-directory: website
-        run: bun run check
-
-      - name: Build documentation
-        working-directory: website
-        run: bun run build
+      - name: Build the legacy URL redirects
+        run: node .github/pages/build.mjs
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
@@ -51,9 +41,10 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: website/build
+          path: .pages-output
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
