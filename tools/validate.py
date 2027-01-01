@@ -44,7 +44,7 @@ ABSOLUTE_PATH_DOCUMENTATION_PREFIXES = (
     "docs/ai-tools/codexpro/",
     "docs/i18n/fa/ai-tools/codexpro/",
 )
-AI_INDEX_ENTRY = "100644 a748023e65eac08492156379097aadfdde8ea686 0\t.gitignore"
+AI_INDEX_ENTRY = "100644 2720282e8072bc8d60bb462375696ee6cf17fcf6 0\t.gitignore"
 # The Toolkit is not an installer target. Its self-bootstrap runtime stays at a
 # reviewed release while the canonical installer templates develop independently.
 # Upgrade this pin only after explicitly reviewing the root runtime upgrade;
@@ -185,7 +185,7 @@ def parse_simple_yaml(text: str):
 
 
 def all_files() -> list[Path]:
-    excluded_dirs = {".git", ".idea", "__pycache__", "node_modules", ".docusaurus"}
+    excluded_dirs = {".git", ".idea", "__pycache__", "node_modules"}
     excluded_suffixes = {".pyc", ".pyo"}
     files: list[Path] = []
     for current_root, dirs, filenames in os.walk(ROOT):

@@ -27,11 +27,6 @@ htmlcov/
 /.tmp/
 /installers/*/tests/tmp-fixtures/
 
-# Documentation site
-/website/node_modules/
-/website/build/
-/website/.docusaurus/
-
 # Qbit Toolkit local state
 /.qbit-toolkit-backups/
 /.qbit-toolkit-cache/
