@@ -94,3 +94,10 @@ Workstream IDs are global. Each has one publishing repository **and Worktree** o
 ## Enforcement boundary
 
 Codex hooks require real user review/trust and only cover the selected owning Worktree. Direct script tests do not establish host activation. Use the independent strict Verify command at each build/closeout/merge entrypoint. Qbit's multi-repository `project/verify-qbit-merge-context.ps1` additionally checks declared scope coverage and trusted gate bytes; functional tests, owner Git approval and branch protection remain separate. Arbitrary tools, disabled hooks, unselected Worktrees and source edits after verification cannot be controlled by this command. No fixture proves GitHub publication or fleet deployment.
+
+## POSIX strict online source
+
+The released 1.3.0 Windows synchronization contract above is unchanged.
+The unreleased POSIX implementation is documented in the central automation
+template and uses the installed Bash launcher with `start`, `status`,
+`checkpoint` and `verify`.
